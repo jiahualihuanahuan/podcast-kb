@@ -1,71 +1,73 @@
 # Podcast Knowledge Base
 
-Local pipeline that turns podcast SRT files into a searchable, generative private knowledge base.
+End-to-end local pipeline for media files in `/mnt/data/docker/jellyfin/videos`.
 
-## What it does
+**Flow:** MP4/MKV (no SRT) → local Whisper ASR → clean transcript → Ollama/Qwen summary → chunk + embed → SQLite knowledge base.
 
-1. Watches a folder for new `.srt` files (or processes existing ones).
-2. Cleans the transcript (removes timestamps/numbers).
-3. Summarizes with local Ollama (Qwen) into structured Markdown.
-4. Chunks the text and creates embeddings (`bge-small-en`).
-5. Stores everything in SQLite.
-6. Provides:
-   - Semantic search
-   - On-demand “Teach me something” article
-   - Interactive 2D knowledge map HTML
+## Requirements
+
+- Local Whisper ASR server running at `http://127.0.0.1:9000` (same one your existing transcription job uses)
+- Ollama running with a Qwen model (`ollama pull qwen2.5:7b`)
+- Python 3.10+
 
 ## Setup
 
 ```bash
+cd ~/podcast-kb
 pip install -r requirements.txt
-
-# Make sure Ollama is running
-ollama pull qwen2.5:7b
-# or whatever Qwen model you prefer
 ```
-
-## Configuration
-
-Edit the `CONFIG` dict at the top of `podcast_kb.py` or use environment variables:
-
-- `PODCAST_WATCH_DIR` (default `./podcasts`)
-- `PODCAST_OUTPUT_DIR` (default `./kb_output`)
-- `PODCAST_DB`
-- `OLLAMA_URL` (default `http://localhost:11434`)
-- `OLLAMA_MODEL` (default `qwen2.5:7b`)
-- `EMBED_MODEL` (default `BAAI/bge-small-en-v1.5`)
 
 ## Usage
 
 ```bash
-# Continuous watch (recommended for unattended homelab)
-python podcast_kb.py watch
-
-# One-shot process everything currently in the folder
+# One-shot: transcribe any media missing an SRT, then process new SRTs into the KB
 python podcast_kb.py process
 
-# Semantic search
-python podcast_kb.py search "what did they say about covered call ETFs"
+# Continuous watch (reacts to new media or SRT files)
+python podcast_kb.py watch
 
-# Generate a short teaching article from random high-value chunks
+# Semantic search
+python podcast_kb.py search "covered call ETF risks"
+
+# Generate a short teaching article from random chunks
 python podcast_kb.py teach
 
 # Build interactive knowledge map
 python podcast_kb.py map
 ```
 
-Outputs land in `kb_output/`:
-- One `.md` per episode
+## Cron (optional, does not touch your existing Whisper job)
+
+Add a separate line that runs after your Whisper job has had time to finish:
+
+```cron
+20 * * * * cd $HOME/podcast-kb && /usr/bin/flock -n /tmp/podcast-kb.lock python3 podcast_kb.py process >> $HOME/podcast-kb.log 2>&1
+```
+
+Or use the helper:
+
+```cron
+20 * * * * /usr/bin/flock -n /tmp/podcast-kb.lock $HOME/podcast-kb/process_new_srts.sh
+```
+
+## Outputs
+
+Everything lands in `~/podcast-kb/kb_output/`:
+
+- One `.md` per episode (summary + cleaned transcript)
 - `INDEX.md`
-- `podcast_kb.sqlite`
+- `podcast_kb.sqlite` (episodes, chunks, embeddings)
 - `knowledge_map.html`
 - `teach_YYYYMMDD_HHMM.md`
 
-## Notes
+SRT files are written next to the original media files (same as your existing Whisper script).
 
-- Processes one episode at a time to keep GPU memory low.
-- Embeddings use the GPU if available (`sentence-transformers` auto-detects).
-- Original audio can be deleted after you have the SRT; the script only needs the SRT.
-- The knowledge map is a single self-contained HTML file (uses Plotly from CDN).
+## Configuration
 
-Core principle followed: requirements and prompts live in the script so they are easy to iterate on.
+Override with environment variables:
+
+- `PODCAST_MEDIA_DIR` (default `/mnt/data/docker/jellyfin/videos`)
+- `PODCAST_OUTPUT_DIR`
+- `WHISPER_URL` (default `http://127.0.0.1:9000/asr`)
+- `OLLAMA_URL` / `OLLAMA_MODEL`
+- `EMBED_MODEL`

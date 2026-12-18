@@ -3,6 +3,3 @@ numpy
 scikit-learn
 watchdog
 requests
-# Optional but recommended for better UMAP maps later:
-# umap-learn
-# plotly
