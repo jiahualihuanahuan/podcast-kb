@@ -300,6 +300,45 @@ def update_index(conn: sqlite3.Connection):
 # ---------------------------------------------------------------------------
 # Full pipeline: transcribe missing + process new SRTs
 # ---------------------------------------------------------------------------
+def unload_whisper():
+    """Best-effort unload of the Whisper model so Ollama can use the GPU."""
+    cmd = os.getenv("WHISPER_UNLOAD_CMD", "")
+    if cmd:
+        print(f"Running Whisper unload command: {cmd}")
+        os.system(cmd)
+        time.sleep(3)
+        return
+
+    for url in [
+        CONFIG["whisper_url"].replace("/asr", "/unload"),
+        CONFIG["whisper_url"].replace("/asr", "/api/unload"),
+        "http://127.0.0.1:9000/unload",
+    ]:
+        try:
+            r = requests.post(url, timeout=5)
+            if r.status_code < 400:
+                print(f"Whisper unload succeeded via {url}")
+                time.sleep(2)
+                return
+        except Exception:
+            pass
+    print("No Whisper unload endpoint found (set WHISPER_UNLOAD_CMD if needed)")
+
+def unload_ollama():
+    """Unload the Ollama model so Whisper can use the GPU on the next file."""
+    model = CONFIG["ollama_model"]
+    try:
+        # keep_alive=0 tells Ollama to unload immediately
+        requests.post(
+            f"{CONFIG['ollama_url']}/api/generate",
+            json={"model": model, "keep_alive": 0},
+            timeout=10,
+        )
+        print(f"Unloaded Ollama model: {model}")
+        time.sleep(2)
+    except Exception as e:
+        print(f"Ollama unload failed: {e}")
+
 def process_all():
     root = Path(CONFIG["media_dir"])
     if not root.exists():
@@ -309,21 +348,23 @@ def process_all():
     conn = get_db()
     count = 0
 
-    # 1. For each media file missing an SRT: transcribe it, then immediately summarize + digest it
+    # For each media file: transcribe → unload Whisper → summarize → unload Ollama
     to_transcribe = find_media_needing_srt(root)
     print(f"Found {len(to_transcribe)} media file(s) needing transcription")
     for media in to_transcribe:
         srt = transcribe_file(media)
         if srt and srt.exists():
+            unload_whisper()          # free GPU before Ollama
             if process_srt(srt, conn):
                 count += 1
+            unload_ollama()           # free GPU before next Whisper
 
-    # 2. Then process any remaining SRTs that were never digested
-    #    (e.g. historical SRTs or ones created outside this run)
+    # Then process any remaining undigested SRTs (no Whisper involved)
     print("Checking for any remaining undigested SRTs...")
     for srt in sorted(root.rglob("*.srt")):
         if process_srt(srt, conn):
             count += 1
+            unload_ollama()
 
     conn.close()
     print(f"Processed {count} new episode(s) into the knowledge base.")
