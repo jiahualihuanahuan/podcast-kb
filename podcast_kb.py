@@ -339,35 +339,76 @@ def unload_ollama():
     except Exception as e:
         print(f"Ollama unload failed: {e}")
 
-def process_all():
+def transcribe_only():
+    """Only run Whisper: create missing SRTs."""
     root = Path(CONFIG["media_dir"])
     if not root.exists():
         print(f"Media directory not found: {root}")
         return
-
-    conn = get_db()
-    count = 0
-
-    # For each media file: transcribe → unload Whisper → summarize → unload Ollama
     to_transcribe = find_media_needing_srt(root)
     print(f"Found {len(to_transcribe)} media file(s) needing transcription")
     for media in to_transcribe:
-        srt = transcribe_file(media)
-        if srt and srt.exists():
-            unload_whisper()          # free GPU before Ollama
-            if process_srt(srt, conn):
-                count += 1
-            unload_ollama()           # free GPU before next Whisper
+        transcribe_file(media)
+        unload_whisper()
+    print("Transcription pass complete.")
 
-    # Then process any remaining undigested SRTs (no Whisper involved)
-    print("Checking for any remaining undigested SRTs...")
+def summarize_only():
+    """Only run Ollama: generate Markdown summaries for SRTs that don't have one yet."""
+    root = Path(CONFIG["media_dir"])
+    out = Path(CONFIG["output_dir"])
+    count = 0
     for srt in sorted(root.rglob("*.srt")):
-        if process_srt(srt, conn):
-            count += 1
-            unload_ollama()
+        md = out / f"{srt.stem}.md"
+        if md.exists():
+            continue
+        print(f"Summarizing: {srt.name}")
+        raw = load_srt(srt)
+        clean = clean_srt(raw)
+        if len(clean) < 200:
+            continue
+        title, summary_md = summarize_transcript(clean, srt.name)
+        with open(md, "w", encoding="utf-8") as f:
+            f.write(summary_md)
+            f.write("\n\n---\n\n## Full Cleaned Transcript\n\n")
+            f.write(clean)
+        count += 1
+        unload_ollama()
+    print(f"Summarized {count} new episode(s).")
 
+def digest_only():
+    """Only ingest existing Markdown summaries into the knowledge base (chunk + embed)."""
+    conn = get_db()
+    out = Path(CONFIG["output_dir"])
+    count = 0
+    for md in sorted(out.glob("*.md")):
+        if md.name.startswith("teach_") or md.name == "INDEX.md":
+            continue
+        filename = md.stem + ".srt"   # convention used by the rest of the pipeline
+        if episode_exists(conn, filename):
+            continue
+        text = md.read_text(encoding="utf-8")
+        # crude split: everything before the transcript marker is the summary
+        parts = text.split("## Full Cleaned Transcript", 1)
+        summary = parts[0].strip()
+        clean = parts[1].strip() if len(parts) > 1 else summary
+        title_match = re.search(r"^#\s+(.+)$", summary, re.MULTILINE)
+        title = title_match.group(1).strip() if title_match else md.stem
+        episode_id = save_episode(conn, filename, title, summary, clean, str(md))
+        chunks = chunk_text(clean)
+        if chunks:
+            embeddings = embed_texts(chunks)
+            save_chunks(conn, episode_id, chunks, embeddings)
+            print(f"Digested: {md.name} ({len(chunks)} chunks)")
+            count += 1
+    update_index(conn)
     conn.close()
-    print(f"Processed {count} new episode(s) into the knowledge base.")
+    print(f"Digested {count} new episode(s) into the knowledge base.")
+
+def process_all():
+    """Original combined flow (kept for convenience)."""
+    transcribe_only()
+    summarize_only()
+    digest_only()
 
 # ---------------------------------------------------------------------------
 # Search
@@ -548,7 +589,10 @@ def main():
     parser = argparse.ArgumentParser(description="Local Podcast Knowledge Base")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("process", help="Transcribe missing media + process new SRTs (one-shot)")
+    sub.add_parser("transcribe", help="Whisper only: create missing SRTs")
+    sub.add_parser("summarize", help="Ollama only: generate Markdown summaries")
+    sub.add_parser("digest", help="Embed + store existing summaries into the KB")
+    sub.add_parser("process", help="Run all three steps in sequence")
     sub.add_parser("watch", help="Continuously watch media folder")
     p_search = sub.add_parser("search", help="Semantic search")
     p_search.add_argument("query")
@@ -559,7 +603,13 @@ def main():
 
     args = parser.parse_args()
 
-    if args.cmd == "process":
+    if args.cmd == "transcribe":
+        transcribe_only()
+    elif args.cmd == "summarize":
+        summarize_only()
+    elif args.cmd == "digest":
+        digest_only()
+    elif args.cmd == "process":
         process_all()
     elif args.cmd == "watch":
         watch()
