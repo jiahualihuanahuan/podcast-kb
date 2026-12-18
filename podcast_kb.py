@@ -43,7 +43,7 @@ CONFIG = {
     "db_path": os.getenv("PODCAST_DB", str(Path.home() / "podcast-kb" / "kb_output" / "podcast_kb.sqlite")),
     "whisper_url": os.getenv("WHISPER_URL", "http://127.0.0.1:9000/asr"),
     "ollama_url": os.getenv("OLLAMA_URL", "http://localhost:11434"),
-    "ollama_model": os.getenv("OLLAMA_MODEL", "qwen2.5:7b"),
+    "ollama_model": os.getenv("OLLAMA_MODEL", "qwen3.5:9b"),
     "embed_model": os.getenv("EMBED_MODEL", "BAAI/bge-small-en-v1.5"),
     "chunk_size": int(os.getenv("CHUNK_SIZE", "700")),
     "chunk_overlap": int(os.getenv("CHUNK_OVERLAP", "100")),
