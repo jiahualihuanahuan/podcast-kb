@@ -372,7 +372,6 @@ def summarize_only():
             f.write("\n\n---\n\n## Full Cleaned Transcript\n\n")
             f.write(clean)
         count += 1
-        unload_ollama()
     print(f"Summarized {count} new episode(s).")
 
 def digest_only():
