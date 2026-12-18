@@ -6,6 +6,14 @@ End-to-end local pipeline for media in /mnt/data/docker/jellyfin/videos
 Flow:
   MP4/MKV (no .srt) → local Whisper ASR → clean transcript
   → Ollama/Qwen summary → chunk + embed → SQLite knowledge base
+
+Commands:
+  python podcast_kb.py process     # one-shot: transcribe missing + process new SRTs
+  python podcast_kb.py watch       # continuous folder watch
+  python podcast_kb.py search "query"
+  python podcast_kb.py teach
+  python podcast_kb.py map
+  python podcast_kb.py index
 """
 
 import argparse
@@ -26,6 +34,9 @@ from sklearn.decomposition import PCA
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
 CONFIG = {
     "media_dir": os.getenv("PODCAST_MEDIA_DIR", "/mnt/data/docker/jellyfin/videos"),
     "output_dir": os.getenv("PODCAST_OUTPUT_DIR", str(Path.home() / "podcast-kb" / "kb_output")),
@@ -43,7 +54,10 @@ CONFIG = {
 Path(CONFIG["output_dir"]).mkdir(parents=True, exist_ok=True)
 Path(CONFIG["db_path"]).parent.mkdir(parents=True, exist_ok=True)
 
-def get_db():
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
+def get_db() -> sqlite3.Connection:
     conn = sqlite3.connect(CONFIG["db_path"])
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -69,5 +83,23 @@ def get_db():
     """)
     return conn
 
-# Full implementation continues below — see local artifacts for complete file
-print('Use the complete version from the downloaded podcast_kb.py')
+def episode_exists(conn: sqlite3.Connection, filename: str) -> bool:
+    return conn.execute("SELECT 1 FROM episodes WHERE filename = ?", (filename,)).fetchone() is not None
+
+def save_episode(conn: sqlite3.Connection, filename: str, title: str, summary: str, full_text: str, source_path: str) -> int:
+    cur = conn.execute(
+        """INSERT INTO episodes (filename, title, summary, full_text, processed_at, source_path)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (filename, title, summary, full_text, datetime.utcnow().isoformat(), source_path),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+def save_chunks(conn: sqlite3.Connection, episode_id: int, chunks: List[str], embeddings: np.ndarray):
+    for i, (text, emb) in enumerate(zip(chunks, embeddings)):
+        blob = emb.astype(np.float32).tobytes()
+        conn.execute(
+            "INSERT INTO chunks (episode_id, chunk_index, text, embedding) VALUES (?, ?, ?, ?)",
+            (episode_id, i, text, blob),
+        )
+    conn.commit()
