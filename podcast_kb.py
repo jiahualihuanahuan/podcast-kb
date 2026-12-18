@@ -306,18 +306,25 @@ def process_all():
         print(f"Media directory not found: {root}")
         return
 
-    # 1. Transcribe any media missing an SRT
+    conn = get_db()
+    count = 0
+
+    # 1. For each media file missing an SRT: transcribe it, then immediately summarize + digest it
     to_transcribe = find_media_needing_srt(root)
     print(f"Found {len(to_transcribe)} media file(s) needing transcription")
     for media in to_transcribe:
-        transcribe_file(media)
+        srt = transcribe_file(media)
+        if srt and srt.exists():
+            if process_srt(srt, conn):
+                count += 1
 
-    # 2. Process any SRTs not yet in the knowledge base
-    conn = get_db()
-    count = 0
+    # 2. Then process any remaining SRTs that were never digested
+    #    (e.g. historical SRTs or ones created outside this run)
+    print("Checking for any remaining undigested SRTs...")
     for srt in sorted(root.rglob("*.srt")):
         if process_srt(srt, conn):
             count += 1
+
     conn.close()
     print(f"Processed {count} new episode(s) into the knowledge base.")
 
