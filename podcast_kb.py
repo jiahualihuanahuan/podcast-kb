@@ -184,7 +184,7 @@ def ollama_generate(prompt: str, system: str = "", temperature: float = 0.3) -> 
         "prompt": prompt,
         "system": system,
         "stream": False,
-        "options": {"temperature": temperature, "num_ctx": 16384},
+        "options": {"temperature": temperature, "num_ctx": 131072},
     }
     try:
         r = requests.post(f"{CONFIG['ollama_url']}/api/generate", json=payload, timeout=600)
@@ -219,7 +219,7 @@ Rules:
 
 def summarize_transcript(text: str, filename: str) -> Tuple[str, str]:
     """Summarize a transcript. For very long texts, summarize in chunks then merge."""
-    max_chars = 12000          # safe size per call with num_ctx=16384
+    max_chars = 120000          # safe size per call with num_ctx=131072
     if len(text) <= max_chars:
         prompt = f"Transcript from file: {filename}\n\n{text}"
         result = ollama_generate(prompt, system=SUMMARIZE_SYSTEM, temperature=0.2)
