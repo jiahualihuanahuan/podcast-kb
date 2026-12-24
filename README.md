@@ -1,73 +1,247 @@
-# Podcast Knowledge Base
+# Podcast Knowledge Base & Daily Learning Pipeline
 
-End-to-end local pipeline for media files in `/mnt/data/docker/jellyfin/videos`.
+本地播客知识库与每日自动学习管道（面向 `/mnt/data/docker/jellyfin/videos` 媒体目录）。
 
-**Flow:** MP4/MKV (no SRT) → local Whisper ASR → clean transcript → Ollama/Qwen summary → chunk + embed → SQLite knowledge base.
+**核心流程（严禁 ffmpeg 转码，视频直传本地 Whisper ASR）：**
+1. **Layer 1（原始字幕备份）**：`transcribe_missing.sh` 使用 `find | curl` 将缺失 `.srt` 的视频（`.mp4/.mkv/.webm/.mov`）直传本地 Whisper ASR，保留完整带时间戳的 `.srt`。
+2. **Layer 2（去时间戳纯文本）**：自动剥离 SRT 序号与时间戳行，保存为 `<stem>.txt`（`kb_output/transcripts/` 以及可写时与 `.srt` 同目录），并写入 SQLite `episodes.full_text` 供按需检索。
+3. **Layer 3（结构化摘要 + 同步主题切块）**：调用本地 Qwen（支持 Ollama 与 vLLM OpenAI 兼容端点）生成结构化 Markdown 摘要，包含五大核心部分（核心观点、关键数据、提到的具体产品与策略、嘉宾观点与身份标记、值得跟进的问题）、内联标签 `[KEY_DATA]` / `[STRATEGY]` / `[QUOTE]`，并用二级标题 `## <主题名>` 标记主题边界。
+4. **按主题边界切块嵌入（500–800 字符）**：已彻底移除旧的固定大小（12K / 词窗口）切块逻辑；改为按 `## ` 主题小节切块，超出 800 字符时在段落/句末边界平滑拆分并保留小节标题前缀；将 **小节标题 + 正文** 一并送入 Embedding 模型，同时在 SQLite `chunks.section_title` 中保存标题。
+5. **每日中文学习简报 + 每周跨期主题汇总 + UMAP/HDBSCAN 聚类 + 反馈加权闭环**：默认 `RAW_IN_CONTEXT=false`，每日简报与跨期汇总只把结构化摘要和提取的 `[KEY_DATA]` / `[STRATEGY]` / `[QUOTE]` 标签送入 Qwen，不塞入冗长原始转写。
 
-## Requirements
+---
 
-- Local Whisper ASR server running at `http://127.0.0.1:9000` (same one your existing transcription job uses)
-- Ollama running with a Qwen model (`ollama pull qwen2.5:7b`)
-- Python 3.10+
+## 1. 项目结构 (Project Structure)
 
-## Setup
+```text
+podcast-kb/
+├── config.yaml                  # 单一可编辑配置文件（兴趣标签、cron、LLM、切块与权重参数）
+├── .env.example                 # 环境变量模板（端口、绑定 IP、LLM/Whisper 地址、RAW_IN_CONTEXT）
+├── config_loader.py             # 配置加载与严格校验（缺失/非法配置直接报错）
+├── db.py                        # SQLite 连接管理与增量表结构迁移
+├── llm_client.py                # 统一本地 Qwen 客户端（支持 Ollama 与 OpenAI/vLLM）
+├── learning_pipeline.py         # 核心管道：标签提取、主题切块、语义过滤、每日简报、跨期汇总、UMAP/HDBSCAN 聚类、反馈权重
+├── podcast_kb.py                # CLI 主入口与转写/摘要/入库/检索逻辑
+├── web.py                       # FastAPI Web UI 与 JSON API 服务
+├── scheduler.py                 # APScheduler 定时任务服务（每日简报、每周聚类与跨期汇总）
+├── static/
+│   └── index.html               # Northyard 风格学习看板（简报、交互式聚类地图、跨期汇总、反馈按钮）
+├── transcribe_missing.sh        # 原始 find | curl Whisper 转写脚本（无 ffmpeg）
+├── process_new_srts.sh          # Cron 辅助脚本
+├── Dockerfile                   # 容器镜像（不含 ffmpeg）
+├── docker-compose.yml           # Web UI + Scheduler 双服务编排
+├── requirements.txt             # Python 依赖
+└── tests/
+    └── test_learning_pipeline.py # pytest 单元测试套件
+```
+
+---
+
+## 2. 如何 `docker compose up` (Running with Docker Compose)
+
+### 2.1 准备环境变量
 
 ```bash
-cd ~/podcast-kb
-pip install -r requirements.txt
+cp .env.example .env
+# 按需编辑 .env（例如配置宿主机媒体目录、LLM 端点、或对外暴露时的 HOST_BIND_IP）
 ```
 
-## Usage
+> **安全说明**：仓库中不包含任何硬编码 LAN IP 或密钥。`.env` 已在 `.gitignore` 中忽略。容器内默认通过 `http://host.docker.internal:11434` 访问宿主机 Ollama/Qwen，通过 `http://host.docker.internal:9000/asr` 访问 Whisper ASR。若使用 vLLM（OpenAI 兼容接口），只需在 `.env` 中设置：
+>
+> ```env
+> LLM_API_TYPE=openai
+> LLM_BASE_URL=http://host.docker.internal:8001
+> LLM_MODEL=qwen3.5-9b
+> ```
+
+### 2.2 启动服务（Web UI + 定时调度器）
 
 ```bash
-# One-shot: transcribe any media missing an SRT, then process new SRTs into the KB
-python podcast_kb.py process
-
-# Continuous watch (reacts to new media or SRT files)
-python podcast_kb.py watch
-
-# Semantic search
-python podcast_kb.py search "covered call ETF risks"
-
-# Generate a short teaching article from random chunks
-python podcast_kb.py teach
-
-# Build interactive knowledge map
-python podcast_kb.py map
+docker compose up -d --build
 ```
 
-## Cron (optional, does not touch your existing Whisper job)
+查看运行状态与日志：
 
-Add a separate line that runs after your Whisper job has had time to finish:
-
-```cron
-20 * * * * cd $HOME/podcast-kb && /usr/bin/flock -n /tmp/podcast-kb.lock python3 podcast_kb.py process >> $HOME/podcast-kb.log 2>&1
+```bash
+docker compose ps
+docker compose logs -f podcast-kb-scheduler
+docker compose logs -f podcast-kb-web
 ```
 
-Or use the helper:
+### 2.3 手动运行 CLI 命令（本地或容器内）
 
-```cron
-20 * * * * /usr/bin/flock -n /tmp/podcast-kb.lock $HOME/podcast-kb/process_new_srts.sh
+```bash
+# 1) 仅转写缺失 .srt 的视频（严格使用 find | curl，无 ffmpeg）
+python3 podcast_kb.py transcribe
+
+# 2) 去时间戳保存 .txt + 生成结构化 Markdown 摘要
+python3 podcast_kb.py summarize
+
+# 3) 按 ## 主题边界切块（500-800 字符）+ 嵌入并写入 SQLite
+python3 podcast_kb.py digest
+
+# 4) 立即生成今日 ~300 字中文学习简报
+python3 podcast_kb.py daily-digest
+
+# 5) 立即生成本周跨期主题汇总
+python3 podcast_kb.py rollup
+
+# 6) 立即刷新 UMAP + HDBSCAN 2D 主题聚类地图
+python3 podcast_kb.py cluster
+
+# 7) 本地直接启动 FastAPI UI
+python3 podcast_kb.py serve
 ```
 
-## Outputs
+---
 
-Everything lands in `~/podcast-kb/kb_output/`:
+## 3. Cron 时间配置 (Cron Schedule Configuration)
 
-- One `.md` per episode (summary + cleaned transcript)
-- `INDEX.md`
-- `podcast_kb.sqlite` (episodes, chunks, embeddings)
-- `knowledge_map.html`
-- `teach_YYYYMMDD_HHMM.md`
+所有定时任务均由 `podcast-kb-scheduler`（`scheduler.py`）按配置的时区执行，默认时区为 `America/Toronto`。
 
-SRT files are written next to the original media files (same as your existing Whisper script).
+在 **`config.yaml`** 的 `schedule:` 段落中修改（标准 5 段 crontab 格式：`分 时 日 月 周`）：
 
-## Configuration
+```yaml
+schedule:
+  timezone: "America/Toronto"
+  daily_digest_cron: "0 8 * * *"      # 每天 08:00 America/Toronto 运行每日学习简报
+  cluster_refresh_cron: "30 8 * * 0"  # 每周日 08:30 刷新 UMAP + HDBSCAN 聚类
+  weekly_rollup_cron: "0 9 * * 0"     # 每周日 09:00 运行跨期主题共识汇总
+  ingest_cron: ""                     # 可选：如设为 "20 * * * *" 则自动执行 process
+```
 
-Override with environment variables:
+也可以在 `.env` 中覆盖，无需改动 `config.yaml`：
+- `TZ=America/Toronto`
+- `DAILY_DIGEST_CRON="0 8 * * *"`
+- `CLUSTER_REFRESH_CRON="30 8 * * 0"`
+- `WEEKLY_ROLLUP_CRON="0 9 * * 0"`
+- `INGEST_CRON=""`
 
-- `PODCAST_MEDIA_DIR` (default `/mnt/data/docker/jellyfin/videos`)
-- `PODCAST_OUTPUT_DIR`
-- `WHISPER_URL` (default `http://127.0.0.1:9000/asr`)
-- `OLLAMA_URL` / `OLLAMA_MODEL`
-- `EMBED_MODEL`
+验证 cron 配置是否合法（不阻塞）：
+
+```bash
+python3 scheduler.py --dry-run
+```
+
+---
+
+## 4. 兴趣标签在哪改 (Where to Edit Interest Tags)
+
+所有兴趣标签集中在 **`config.yaml`** 的 `interest_tags:` 列表里，无需修改任何 Python 代码：
+
+```yaml
+interest_tags:
+  - id: "covered_calls"
+    label: "Covered Calls"
+    label_zh: "备兑看涨期权"
+    description: "Covered call options, option income ETFs, yield enhancement..."
+    keywords:
+      - "covered call"
+      - "备兑"
+      - "JEPI"
+```
+
+默认已内置 6 个核心标签：
+1. `covered_calls`（备兑看涨期权）
+2. `reits`（房地产信托）
+3. `etfs`（指数与收益型 ETF）
+4. `retirement_tax`（退休规划与税务）
+5. `china_a_shares`（中国 A 股）
+6. `market_structure`（市场结构与流动性）
+
+其他关键参数也在同一个 `config.yaml` 中维护：
+- `digest.raw_in_context: false`（环境变量 `RAW_IN_CONTEXT=false`）：默认关闭，不将原始转写塞入简报/汇总上下文。
+- `embeddings.chunk_min_chars: 500` / `chunk_max_chars: 800`：主题小节切块目标长度区间。
+- `feedback.*`：有用/无用投票对应的权重步长与上下限（默认 `[0.4, 2.0]`）。
+
+---
+
+## 5. UI 地址 (Web UI Address)
+
+- **默认地址**：`http://127.0.0.1:8086`
+- **端口说明**：默认选用 **`8086`**（已避开 homelab 常用端口 8080/8081/8085/8088/8089/8090/8096/8098/8099/9000/11434；可在 `config.yaml` 的 `server.port` 或 `.env` 的 `PODCAST_KB_PORT` 修改）。
+- 若需通过宿主机 Cloudflare Tunnel 暴露，请在 `.env` 中将 `HOST_BIND_IP` 设为宿主机局域网 IP 后重启 `docker compose up -d`。
+
+UI 页面包含四个核心模块：
+1. **今日学习简报 (Daily Digest)**：~300 字中文简报、来源文件名、匹配标签、一句话「为什么重要」、历史日期切换，以及每条的 👍有用 / 👎无用 反馈按钮。
+2. **主题聚类地图 (Topic Cluster Map)**：基于 `GET /api/clusters` 渲染的纯 SVG 交互式 2D 散点图（零外网 CDN 依赖，内网离线可用），悬停查看节目标题、主题小节标题 (`## ...`)、文件名与正文片段，点击图例筛选聚类。
+3. **每周跨期主题汇总 (Weekly Topic Rollups)**：展示跨期共识、分歧/前提与来源文件名。
+4. **兴趣标签与反馈权重 (Tag Weights)**：实时显示各标签的有用/无用票数与当前加权倍数。
+
+---
+
+## 6. 反馈 API 用法 (Feedback API & CLI Usage)
+
+每次提交反馈都会写入 SQLite `feedback` 表，并立即重算 `topic_weights`，直接影响后续每日简报的语义排序权重。
+
+### 6.1 提交反馈：`POST /api/feedback`
+
+```bash
+# 标记简报条目 #1 为“有用”（提升其匹配标签权重）
+curl -X POST http://127.0.0.1:8086/api/feedback \
+  -H "Content-Type: application/json" \
+  -d '{"digest_item_id": 1, "vote": "useful", "note": "REITs FFO 分析很扎实"}'
+
+# 标记简报条目 #2 为“无用”（下调其匹配标签权重）
+curl -X POST http://127.0.0.1:8086/api/feedback \
+  -H "Content-Type: application/json" \
+  -d '{"digest_item_id": 2, "vote": "not_useful"}'
+```
+
+### 6.2 查询当前标签权重：`GET /api/feedback/weights`
+
+```bash
+curl http://127.0.0.1:8086/api/feedback/weights
+```
+
+### 6.3 CLI 提交与查看反馈
+
+```bash
+python3 podcast_kb.py feedback --item-id 1 --vote useful --note "高信息密度"
+python3 podcast_kb.py weights
+```
+
+### 6.4 全部 API 端点一览
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/` | Northyard 风格学习看板 HTML |
+| `GET` | `/api/health` | 健康检查、数据库统计与当前 cron/LLM 配置 |
+| `GET` | `/api/digest/latest` | 最新一期每日简报与条目列表 |
+| `GET` | `/api/digests?limit=14` | 历史简报列表 |
+| `GET` | `/api/digests/{digest_id}` | 指定 ID 简报详情 |
+| `GET` | `/api/clusters` | UMAP + HDBSCAN 主题聚类 2D JSON 地图 |
+| `GET` | `/api/rollups?limit=20` | 每周跨期主题汇总 |
+| `POST` | `/api/feedback` | 提交 `useful` / `not_useful` 反馈并更新权重 |
+| `GET` | `/api/feedback/weights` | 获取所有兴趣标签当前反馈权重 |
+| `GET` | `/api/config/tags` | 获取已配置的兴趣标签 |
+| `POST` | `/api/jobs/daily-digest` | 手动触发一次每日简报 |
+| `POST` | `/api/jobs/rollup` | 手动触发一次跨期汇总 |
+| `POST` | `/api/jobs/cluster` | 手动触发一次聚类刷新 |
+
+---
+
+## 7. 数据库 Schema 说明 (Database Schema)
+
+数据库文件默认位于 `kb_output/podcast_kb.sqlite`（SQLite WAL 模式），`db.py` 启动时自动执行幂等建表与增量列迁移，完全兼容旧库：
+
+| 表名 | 主要字段 | 说明 |
+|---|---|---|
+| `episodes` | `id`, `filename` (UNIQUE), `title`, `summary`, `full_text`, `processed_at`, `source_path`, `plain_text_path`, `summary_tags_json` | 单期节目记录：同时保存结构化摘要、去时间戳纯文本（Layer 2）、纯文本文件路径及提取的标签 JSON |
+| `chunks` | `id`, `episode_id`, `chunk_index`, `section_title`, `text`, `embedding` (BLOB) | 按 `## ` 主题边界切分的 500–800 字符知识块；`text` 与 `embedding` 均包含小节标题 + 正文 |
+| `episode_tags` | `id`, `episode_id`, `tag_type` (`KEY_DATA`/`STRATEGY`/`QUOTE`), `content`, `created_at` | 从结构化摘要中提取的内联标签明细，便于按类型检索与喂入每日简报 |
+| `daily_digests` | `id`, `digest_date`, `created_at`, `brief_zh`, `item_count`, `episode_ids_json`, `model_used` | 每日 ~300 字中文学习简报主表 |
+| `digest_items` | `id`, `digest_id`, `episode_id`, `filename`, `title`, `matched_tags_json`, `relevance_score`, `why_it_matters`, `snippet`, `created_at` | 每日简报中的单条入选节目（含来源文件名、匹配标签、相关度与一句话「为什么重要」） |
+| `digest_processed_episodes` | `episode_id` (PK), `first_digest_id`, `included`, `processed_at` | 记录已被每日简报评估/处理过的节目，避免次日重复推送 |
+| `topic_rollups` | `id`, `week_label`, `topic_id`, `topic_label`, `episode_count`, `source_filenames_json`, `consensus_summary`, `disagreements`, `created_at`, `model_used` | 每周跨期主题汇总（多期共识、分歧/前提与来源文件名） |
+| `chunk_clusters` | `chunk_id` (PK), `episode_id`, `filename`, `title`, `section_title`, `x`, `y`, `cluster_id`, `cluster_label`, `snippet`, `method`, `updated_at` | UMAP + HDBSCAN（或确定性 SVD + K-Means 回退）生成的 2D 主题聚类地图 |
+| `feedback` | `id`, `digest_item_id`, `topic_id`, `vote` (`useful`/`not_useful`), `note`, `created_at` | 用户对简报条目的有用/无用反馈记录 |
+| `topic_weights` | `topic_id` (PK), `useful_count`, `not_useful_count`, `weight`, `updated_at` | 按标签汇总的反馈权重缓存，直接用于后续每日简报的语义加权排序 |
+
+---
+
+## 运行单元测试
+
+```bash
+pytest -v
+```

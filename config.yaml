@@ -1,0 +1,199 @@
+# =============================================================================
+# Podcast Knowledge Base & Daily Learning Pipeline — Single Editable Config
+# =============================================================================
+# All configurable mappings live here. Environment variables (see .env.example)
+# override individual values when running under Docker Compose or cron.
+# Do NOT put real secrets or LAN IPs in this tracked file; use .env instead.
+
+paths:
+  media_dir: "/mnt/data/docker/jellyfin/videos"
+  output_dir: "./kb_output"
+  db_path: "./kb_output/podcast_kb.sqlite"
+
+whisper:
+  url: "http://127.0.0.1:9000/asr"
+  media_exts:
+    - ".mp4"
+    - ".mkv"
+    - ".webm"
+    - ".mov"
+
+# Local Qwen LLM endpoint.
+# Supported api_type values:
+#   - "ollama" : Ollama native API (POST {base_url}/api/generate)
+#   - "openai" : OpenAI-compatible vLLM / LiteLLM API (POST {base_url}/v1/chat/completions)
+llm:
+  api_type: "ollama"
+  base_url: "http://127.0.0.1:11434"
+  model: "qwen3.5:9b"
+  api_key: ""
+  temperature: 0.3
+  num_ctx: 131072
+  timeout_sec: 600
+
+embeddings:
+  model: "BAAI/bge-small-en-v1.5"
+  # Topic-boundary section chunking (replaces old fixed-size chunking)
+  chunk_min_chars: 500
+  chunk_max_chars: 800
+
+# -----------------------------------------------------------------------------
+# Interest Tags (edit here to add, remove, or tune semantic filtering topics)
+# -----------------------------------------------------------------------------
+interest_tags:
+  - id: "covered_calls"
+    label: "Covered Calls"
+    label_zh: "备兑看涨期权"
+    description: "Covered call options, option income ETFs, yield enhancement, upside capping, roll strategies"
+    keywords:
+      - "covered call"
+      - "covered calls"
+      - "call option"
+      - "option income"
+      - "备兑"
+      - "看涨期权"
+      - "期权收益"
+      - "JEPI"
+      - "JEPQ"
+      - "XYLD"
+      - "QYLD"
+
+  - id: "reits"
+    label: "REITs"
+    label_zh: "房地产信托"
+    description: "Real estate investment trusts, commercial property yields, FFO, AFFO, cap rates, mortgage REITs"
+    keywords:
+      - "reit"
+      - "reits"
+      - "real estate investment trust"
+      - "ffo"
+      - "affo"
+      - "cap rate"
+      - "房地产信托"
+      - "商业地产"
+      - "物业租金"
+
+  - id: "etfs"
+    label: "ETFs"
+    label_zh: "指数与收益型 ETF"
+    description: "Exchange-traded funds, index investing, expense ratios, tracking error, dividend and income ETFs"
+    keywords:
+      - "etf"
+      - "etfs"
+      - "index fund"
+      - "expense ratio"
+      - "dividend etf"
+      - "income etf"
+      - "distribution yield"
+      - "指数基金"
+      - "宽基"
+      - "红利"
+      - "分红"
+
+  - id: "retirement_tax"
+    label: "Retirement & Tax"
+    label_zh: "退休规划与税务"
+    description: "Retirement planning, tax efficiency, RRSP, TFSA, FHSA, 401k, IRA, Roth, capital gains, dividend tax, withdrawal order"
+    keywords:
+      - "retirement"
+      - "tax"
+      - "rrsp"
+      - "tfsa"
+      - "fhsa"
+      - "401k"
+      - "roth"
+      - "ira"
+      - "capital gains"
+      - "withholding tax"
+      - "退休"
+      - "养老"
+      - "税务"
+      - "免税"
+      - "递延税"
+
+  - id: "china_a_shares"
+    label: "China A-Shares"
+    label_zh: "中国 A 股"
+    description: "China A-share equities, CSI 300, CSI 500, SSE, SZSE, PBOC policy, China stimulus, deflation, domestic consumption"
+    keywords:
+      - "a-share"
+      - "a-shares"
+      - "china"
+      - "csi 300"
+      - "csi 500"
+      - "shanghai"
+      - "shenzhen"
+      - "pboc"
+      - "a股"
+      - "沪深300"
+      - "中证500"
+      - "上证"
+      - "央行"
+      - "中国股市"
+
+  - id: "market_structure"
+    label: "Market Structure"
+    label_zh: "市场结构与流动性"
+    description: "Market microstructure, liquidity, order flow, market makers, ETF creation/redemption, volatility, credit spreads, Fed liquidity"
+    keywords:
+      - "market structure"
+      - "liquidity"
+      - "market maker"
+      - "order flow"
+      - "bid-ask"
+      - "volatility"
+      - "vix"
+      - "credit spread"
+      - "repo"
+      - "流动性"
+      - "市场结构"
+      - "做市商"
+      - "波动率"
+      - "利差"
+      - "成交量"
+
+# Daily Chinese learning digest settings
+digest:
+  target_words: 300
+  max_items: 6
+  min_relevance_score: 0.12
+  lookback_days: 7
+  language: "zh"
+  # When false (default), daily digest and weekly rollup only pass structured
+  # summaries + extracted [KEY_DATA]/[STRATEGY]/[QUOTE] tags to Qwen — never raw transcripts.
+  raw_in_context: false
+
+# Weekly cross-episode topic rollup settings
+rollup:
+  min_episodes_per_topic: 2
+  lookback_days: 30
+
+# Topic clustering settings (UMAP + HDBSCAN with SVD/K-Means fallback)
+clustering:
+  method: "umap_hdbscan"
+  umap_n_neighbors: 15
+  umap_min_dist: 0.1
+  hdbscan_min_cluster_size: 5
+  fallback_n_clusters: 8
+  random_state: 42
+
+# Feedback loop weighting parameters
+feedback:
+  base_weight: 1.0
+  useful_step: 0.15
+  not_useful_step: 0.20
+  min_weight: 0.4
+  max_weight: 2.0
+
+# Cron schedule (5-field standard crontab: minute hour day month day_of_week)
+schedule:
+  timezone: "America/Toronto"
+  daily_digest_cron: "0 8 * * *"      # Every day at 08:00 America/Toronto
+  weekly_rollup_cron: "0 9 * * 0"     # Every Sunday at 09:00 America/Toronto
+  cluster_refresh_cron: "30 8 * * 0"  # Every Sunday at 08:30 America/Toronto
+  ingest_cron: ""                     # Optional: e.g. "20 * * * *" to run process_all
+
+# FastAPI web UI & API server
+server:
+  host: "0.0.0.0"
+  port: 8086

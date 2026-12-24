@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Podcast KB · 每日学习简报</title>
+  <style>
+    :root {
+      --bg: #f6f4ef;
+      --surface: #ffffff;
+      --surface-soft: #fbfaf7;
+      --line: #e4dfd5;
+      --ink: #1c2321;
+      --muted: #5d6763;
+      --accent: #1f5c4a;
+      --accent-soft: #e6f0ec;
+      --amber: #b8732a;
+      --amber-soft: #f8efe2;
+      --bad: #b44332;
+      --bad-soft: #f9e8e5;
+      --radius: 10px;
+      --shadow: 0 1px 2px rgba(28, 35, 33, 0.05);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 24px 20px 56px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 22px;
+    }
+    h1, h2, h3 {
+      font-family: Georgia, "Noto Serif SC", "Songti SC", serif;
+      font-weight: 600;
+      margin: 0;
+      letter-spacing: -0.01em;
+    }
+    h1 { font-size: 26px; color: var(--ink); }
+    h2 { font-size: 18px; margin-bottom: 12px; }
+    .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .stats-bar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--muted);
+    }
+    .pill strong { color: var(--ink); font-weight: 600; }
+    .btn {
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: var(--surface-soft); border-color: #cfc8ba; }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { background: #18493a; border-color: #18493a; }
+    .btn-useful { border-color: #bcd6cd; color: var(--accent); background: var(--accent-soft); }
+    .btn-useful:hover { background: #d6e7e0; }
+    .btn-not-useful { border-color: #e6c2bc; color: var(--bad); background: var(--bad-soft); }
+    .btn-not-useful:hover { background: #f2d7d2; }
+
+    .grid-main {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .grid-main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .brief-box {
+      background: var(--surface-soft);
+      border-left: 3px solid var(--accent);
+      padding: 14px 16px;
+      border-radius: 6px;
+      white-space: pre-wrap;
+      font-size: 14.5px;
+      line-height: 1.75;
+      margin-bottom: 16px;
+    }
+    .digest-item {
+      border-top: 1px solid var(--line);
+      padding: 13px 0;
+    }
+    .digest-item:first-of-type { border-top: none; padding-top: 4px; }
+    .item-title { font-weight: 600; font-size: 14.5px; margin-bottom: 4px; }
+    .item-meta {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    code.fname {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      background: #f1eee7;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #3a4440;
+    }
+    .tag {
+      font-size: 11.5px;
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #cce0d8;
+    }
+    .why-line {
+      font-size: 13.5px;
+      color: var(--ink);
+      margin: 4px 0 8px;
+    }
+    .why-line span { color: var(--amber); font-weight: 600; }
+    .fb-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .fb-msg { font-size: 12px; color: var(--muted); }
+
+    /* Cluster Map */
+    .cluster-wrap { position: relative; }
+    #cluster-svg {
+      width: 100%;
+      height: 360px;
+      background: var(--surface-soft);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      display: block;
+    }
+    .tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(28, 35, 33, 0.94);
+      color: #f6f4ef;
+      padding: 10px 12px;
+      border-radius: 7px;
+      font-size: 12px;
+      max-width: 300px;
+      line-height: 1.45;
+      display: none;
+      z-index: 20;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.18);
+    }
+    .legend {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      cursor: pointer;
+    }
+    .legend-item.active { border-color: var(--accent); background: var(--accent-soft); }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+    /* Weights & Rollups */
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; }
+    .weight-bar {
+      height: 6px;
+      background: #ebe6dc;
+      border-radius: 999px;
+      overflow: hidden;
+      width: 90px;
+      display: inline-block;
+      vertical-align: middle;
+      margin-right: 6px;
+    }
+    .weight-fill { height: 100%; background: var(--accent); }
+    .rollup-item {
+      border-top: 1px solid var(--line);
+      padding: 12px 0;
+    }
+    .rollup-item:first-of-type { border-top: none; padding-top: 2px; }
+    .empty {
+      color: var(--muted);
+      font-size: 13px;
+      padding: 18px 0;
+      text-align: center;
+    }
+    select {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 4px 8px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12.5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Podcast KB · 每日学习简报</h1>
+        <div class="subtitle">本地播客知识库 · 语义过滤 · 跨期主题共识 · UMAP/HDBSCAN 聚类 · 反馈加权</div>
+      </div>
+      <div class="stats-bar" id="stats-bar">
+        <span class="pill">加载中...</span>
+      </div>
+    </header>
+
+    <div class="grid-main">
+      <!-- Left column: Today's Digest + Weekly Rollups -->
+      <div>
+        <section class="card">
+          <div class="card-head">
+            <h2>今日学习简报 (Daily Digest)</h2>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <select id="digest-select" title="选择历史简报"></select>
+              <button class="btn" onclick="loadAll()">刷新</button>
+            </div>
+          </div>
+          <div id="digest-body"><div class="empty">加载中...</div></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>每周跨期主题汇总 (Weekly Topic Rollups)</h2>
+          </div>
+          <div id="rollups-body"><div class="empty">暂无跨期汇总。运行 <code>python3 podcast_kb.py rollup</code> 生成。</div></div>
+        </section>
+      </div>
+
+      <!-- Right column: Topic Cluster Map + Tag Weights -->
+      <div>
+        <section class="card">
+          <div class="card-head">
+            <h2>主题聚类地图 (Topic Cluster Map)</h2>
+            <span class="pill" id="cluster-meta">—</span>
+          </div>
+          <div class="cluster-wrap">
+            <svg id="cluster-svg" viewBox="0 0 520 360" preserveAspectRatio="xMidYMid meet"></svg>
+            <div class="tooltip" id="cluster-tooltip"></div>
+          </div>
+          <div class="legend" id="cluster-legend"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>兴趣标签与反馈权重 (Tag Weights)</h2>
+          </div>
+          <div id="weights-body"><div class="empty">加载中...</div></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const PALETTE = ["#1f5c4a", "#b8732a", "#2b5b84", "#8c3b4a", "#5f6b32", "#6a4c93", "#2d7d7d", "#b44332", "#7a6855"];
+    let clusterData = null;
+    let activeClusterId = null;
+
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    }
+
+    async function fetchJSON(url, opts) {
+      const r = await fetch(url, opts);
+      if (!r.ok) throw new Error(await r.text());
+      return r.json();
+    }
+
+    async function loadHealth() {
+      const h = await fetchJSON("/api/health");
+      const c = h.counts || {};
+      document.getElementById("stats-bar").innerHTML =
+        '<span class="pill">节目 <strong>' + (c.episodes || 0) + '</strong></span>' +
+        '<span class="pill">主题块 <strong>' + (c.chunks || 0) + '</strong></span>' +
+        '<span class="pill">简报 <strong>' + (c.digests || 0) + '</strong></span>' +
+        '<span class="pill">RAW_IN_CONTEXT <strong>' + (h.raw_in_context ? "true" : "false") + '</strong></span>' +
+        '<span class="pill">定时 <strong>' + esc(h.daily_digest_cron) + ' ' + esc(h.timezone) + '</strong></span>';
+    }
+
+    async function loadDigestListAndLatest() {
+      const listRes = await fetchJSON("/api/digests?limit=30");
+      const sel = document.getElementById("digest-select");
+      const list = listRes.digests || [];
+      if (!list.length) {
+        sel.innerHTML = '<option value="">暂无简报</option>';
+        renderDigest(null);
+        return;
+      }
+      sel.innerHTML = list.map(d =>
+        '<option value="' + d.id + '">' + esc(d.digest_date) + ' (' + d.item_count + ' 条)</option>'
+      ).join("");
+      sel.onchange = async () => {
+        if (!sel.value) return;
+        const res = await fetchJSON("/api/digests/" + sel.value);
+        renderDigest(res.digest);
+      };
+      const latest = await fetchJSON("/api/digest/latest");
+      renderDigest(latest.digest);
+    }
+
+    function renderDigest(d) {
+      const box = document.getElementById("digest-body");
+      if (!d) {
+        box.innerHTML = '<div class="empty">暂无每日简报。运行 <code>python3 podcast_kb.py daily-digest</code> 或等待每日 08:00 定时任务。</div>';
+        return;
+      }
+      let html = '<div class="item-meta" style="margin-bottom:10px;">' +
+        '<span class="pill">日期 <strong>' + esc(d.digest_date) + '</strong></span>' +
+        '<span class="pill">模型 <strong>' + esc(d.model_used) + '</strong></span>' +
+        '</div>';
+      html += '<div class="brief-box">' + esc(d.brief_zh) + '</div>';
+      for (const it of (d.items || [])) {
+        const tags = (it.matched_tags || []).map(t => '<span class="tag">' + esc(t) + '</span>').join("");
+        const fb = it.feedback || { useful: 0, not_useful: 0 };
+        html += '<div class="digest-item" id="item-' + it.id + '">' +
+          '<div class="item-title">' + esc(it.title) + '</div>' +
+          '<div class="item-meta"><code class="fname">' + esc(it.filename) + '</code>' + tags +
+          '<span class="pill">相关度 <strong>' + Number(it.relevance_score || 0).toFixed(2) + '</strong></span></div>' +
+          '<div class="why-line"><span>为什么重要：</span>' + esc(it.why_it_matters) + '</div>' +
+          '<div class="fb-row">' +
+          '<button class="btn btn-useful" onclick="sendFeedback(' + it.id + ', \'useful\')">👍 有用 (' + fb.useful + ')</button>' +
+          '<button class="btn btn-not-useful" onclick="sendFeedback(' + it.id + ', \'not_useful\')">👎 无用 (' + fb.not_useful + ')</button>' +
+          '<span class="fb-msg" id="fb-msg-' + it.id + '"></span>' +
+          '</div></div>';
+      }
+      box.innerHTML = html;
+    }
+
+    async function sendFeedback(itemId, vote) {
+      const msg = document.getElementById("fb-msg-" + itemId);
+      try {
+        await fetchJSON("/api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ digest_item_id: itemId, vote })
+        });
+        if (msg) msg.textContent = vote === "useful" ? "已记录：有用（已提升对应标签权重）" : "已记录：无用（已下调对应标签权重）";
+        await loadWeights();
+        const sel = document.getElementById("digest-select");
+        if (sel && sel.value) {
+          const res = await fetchJSON("/api/digests/" + sel.value);
+          renderDigest(res.digest);
+        }
+      } catch (e) {
+        if (msg) msg.textContent = "提交失败：" + e.message;
+      }
+    }
+
+    async function loadWeights() {
+      const res = await fetchJSON("/api/feedback/weights");
+      const rows = res.weights || [];
+      if (!rows.length) {
+        document.getElementById("weights-body").innerHTML = '<div class="empty">暂无标签配置</div>';
+        return;
+      }
+      let html = '<table><thead><tr><th>标签</th><th>有用 / 无用</th><th>当前权重</th></tr></thead><tbody>';
+      for (const w of rows) {
+        const pct = Math.min(100, Math.max(8, Math.round((w.weight / 2.0) * 100)));
+        html += '<tr><td><strong>' + esc(w.label_zh) + '</strong><br><span style="color:var(--muted);font-size:11.5px;">' + esc(w.label) + '</span></td>' +
+          '<td>' + w.useful_count + ' / ' + w.not_useful_count + '</td>' +
+          '<td><span class="weight-bar"><span class="weight-fill" style="width:' + pct + '%"></span></span><strong>' + Number(w.weight).toFixed(2) + 'x</strong></td></tr>';
+      }
+      html += '</tbody></table>';
+      document.getElementById("weights-body").innerHTML = html;
+    }
+
+    async function loadRollups() {
+      const res = await fetchJSON("/api/rollups?limit=12");
+      const list = res.rollups || [];
+      const box = document.getElementById("rollups-body");
+      if (!list.length) {
+        box.innerHTML = '<div class="empty">暂无跨期主题汇总。每周日 09:00 自动刷新，或运行 <code>python3 podcast_kb.py rollup</code>。</div>';
+        return;
+      }
+      box.innerHTML = list.map(r =>
+        '<div class="rollup-item">' +
+          '<div class="item-meta"><span class="tag">' + esc(r.week_label) + '</span><strong>' + esc(r.topic_label) + '</strong><span class="pill">' + r.episode_count + ' 期</span></div>' +
+          '<div style="margin:6px 0;"><strong>跨期共识：</strong>' + esc(r.consensus_summary) + '</div>' +
+          (r.disagreements ? '<div style="margin:4px 0;color:var(--muted);"><strong>分歧与前提：</strong>' + esc(r.disagreements) + '</div>' : '') +
+          '<div class="item-meta">' + (r.source_filenames || []).map(f => '<code class="fname">' + esc(f) + '</code>').join("") + '</div>' +
+        '</div>'
+      ).join("");
+    }
+
+    async function loadClusters() {
+      clusterData = await fetchJSON("/api/clusters");
+      renderClusters();
+    }
+
+    function renderClusters() {
+      const svg = document.getElementById("cluster-svg");
+      const legend = document.getElementById("cluster-legend");
+      const meta = document.getElementById("cluster-meta");
+      const tip = document.getElementById("cluster-tooltip");
+
+      if (!clusterData || !clusterData.points || !clusterData.points.length) {
+        meta.textContent = "暂无聚类数据";
+        svg.innerHTML = '<text x="260" y="180" text-anchor="middle" fill="#7a8480" font-size="13">运行 python3 podcast_kb.py cluster 生成 2D 主题地图</text>';
+        legend.innerHTML = "";
+        return;
+      }
+
+      meta.textContent = clusterData.method + " · " + clusterData.cluster_count + " 簇 / " + clusterData.point_count + " 块";
+      const pts = clusterData.points;
+      const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
+      const pad = 28, W = 520, H = 360;
+      const sx = x => maxX === minX ? W / 2 : pad + ((x - minX) / (maxX - minX)) * (W - 2 * pad);
+      const sy = y => maxY === minY ? H / 2 : H - pad - ((y - minY) / (maxY - minY)) * (H - 2 * pad);
+
+      svg.innerHTML = "";
+      pts.forEach(p => {
+        const color = p.cluster_id < 0 ? "#9aa3a0" : PALETTE[Math.abs(p.cluster_id) % PALETTE.length];
+        const dimmed = activeClusterId !== null && activeClusterId !== p.cluster_id;
+        const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        c.setAttribute("cx", sx(p.x).toFixed(1));
+        c.setAttribute("cy", sy(p.y).toFixed(1));
+        c.setAttribute("r", dimmed ? "4" : "6");
+        c.setAttribute("fill", color);
+        c.setAttribute("fill-opacity", dimmed ? "0.18" : "0.86");
+        c.setAttribute("stroke", "#ffffff");
+        c.setAttribute("stroke-width", "1.2");
+        c.style.cursor = "pointer";
+        c.addEventListener("mousemove", ev => {
+          const rect = svg.getBoundingClientRect();
+          tip.style.display = "block";
+          tip.style.left = Math.min(rect.width - 260, Math.max(8, ev.clientX - rect.left + 12)) + "px";
+          tip.style.top = Math.max(8, ev.clientY - rect.top - 10) + "px";
+          tip.innerHTML =
+            '<strong>' + esc(p.title) + '</strong>' +
+            (p.section_title ? '<br><span style="color:#b8e1d1;">## ' + esc(p.section_title) + '</span>' : '') +
+            '<br><span style="opacity:.8;">' + esc(p.filename) + ' · ' + esc(p.cluster_label) + '</span>' +
+            '<br><div style="margin-top:4px;opacity:.92;">' + esc(p.snippet) + '</div>';
+        });
+        c.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+        svg.appendChild(c);
+      });
+
+      legend.innerHTML = (clusterData.clusters || []).map(cl => {
+        const color = cl.cluster_id < 0 ? "#9aa3a0" : PALETTE[Math.abs(cl.cluster_id) % PALETTE.length];
+        const on = activeClusterId === cl.cluster_id ? " active" : "";
+        return '<span class="legend-item' + on + '" onclick="toggleCluster(' + cl.cluster_id + ')">' +
+          '<span class="dot" style="background:' + color + '"></span>' +
+          esc(cl.cluster_label) + ' (' + cl.point_count + ')</span>';
+      }).join("");
+    }
+
+    function toggleCluster(cid) {
+      activeClusterId = (activeClusterId === cid) ? null : cid;
+      renderClusters();
+    }
+
+    async function loadAll() {
+      await Promise.all([loadHealth(), loadDigestListAndLatest(), loadWeights(), loadRollups(), loadClusters()]);
+    }
+    loadAll();
+  </script>
+</body>
+</html>
