@@ -1,68 +1,140 @@
+# =============================================================================
+# podcast-kb — Docker Compose one-command stack (master orchestration: Coder)
+# =============================================================================
+#   docker compose up -d --build
+# starts every service below; no manual container or script starts are needed.
+#
+# Shared state: every service mounts the same output directory
+#   ${PODCAST_OUTPUT_HOST_DIR:-./kb_output} -> /data/kb_output
+# which holds the SQLite DB (/data/kb_output/podcast_kb.sqlite, WAL mode),
+# Layer-2 plain text (transcripts/), Layer-3 summaries (*.md) and digests.
+# The transcriber also mounts the media library (videos + sibling .srt files).
+#
+# Endpoints come from .env (see .env.example). No LAN IP or secret is stored here.
+#   LLM:     OLLAMA_BASE_URL (alias) or LLM_BASE_URL, default http://host.docker.internal:11434
+#   Whisper: WHISPER_BASE_URL (alias) or WHISPER_URL, default http://host.docker.internal:9000/asr
+#
+# Teammate blocks (CODER-DIGEST / CODER-CLUSTER / CODER-UI) currently call the
+# pipeline code already in this repo. When a teammate lands a dedicated
+# entrypoint, only the command/volumes inside that marked block change.
+
+x-podcast-kb-common: &podcast-kb-common
+  build: .
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
+x-podcast-kb-env: &podcast-kb-env
+  TZ: ${TZ:-America/Toronto}
+  PODCAST_KB_CONFIG: /app/config.yaml
+  PODCAST_OUTPUT_DIR: /data/kb_output
+  PODCAST_DB: /data/kb_output/podcast_kb.sqlite
+  PODCAST_MEDIA_DIR: /media
+  LLM_API_TYPE: ${LLM_API_TYPE:-ollama}
+  LLM_BASE_URL: ${OLLAMA_BASE_URL:-${LLM_BASE_URL:-http://host.docker.internal:11434}}
+  LLM_MODEL: ${LLM_MODEL:-qwen3.5:9b}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  WHISPER_URL: ${WHISPER_BASE_URL:-${WHISPER_URL:-http://host.docker.internal:9000/asr}}
+  RAW_IN_CONTEXT: ${RAW_IN_CONTEXT:-false}
+  DAILY_DIGEST_CRON: ${DAILY_DIGEST_CRON:-0 8 * * *}
+  WEEKLY_ROLLUP_CRON: ${WEEKLY_ROLLUP_CRON:-0 9 * * 0}
+  CLUSTER_REFRESH_CRON: ${CLUSTER_REFRESH_CRON:-30 8 * * 0}
+  INGEST_CRON: ${INGEST_CRON:-}
+
+x-podcast-kb-data: &podcast-kb-data
+  - ./config.yaml:/app/config.yaml:ro
+  - ${PODCAST_OUTPUT_HOST_DIR:-./kb_output}:/data/kb_output
+
 services:
-  podcast-kb-web:
-    build: .
-    container_name: podcast-kb-web
-    restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
+  # --- BEGIN CODER (main): transcriber / summarizer ---------------------------
+  # Runs transcribe_missing.sh (find | curl -> Whisper, no ffmpeg), then
+  # podcast_kb.py summarize (Layer-2 .txt + Layer-3 structured .md) and ingest
+  # into SQLite. Runs once at start (TRANSCRIBE_RUN_ON_START), then on
+  # TRANSCRIBE_CRON (default hourly at :20).
+  transcriber:
+    <<: *podcast-kb-common
+    container_name: podcast-kb-transcriber
     environment:
-      TZ: ${TZ:-America/Toronto}
-      PODCAST_KB_CONFIG: /app/config.yaml
-      PODCAST_OUTPUT_DIR: /data/kb_output
-      PODCAST_DB: /data/kb_output/podcast_kb.sqlite
-      PODCAST_MEDIA_DIR: /media
-      PODCAST_KB_PORT: ${PODCAST_KB_PORT:-8086}
-      LLM_API_TYPE: ${LLM_API_TYPE:-ollama}
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434}
-      LLM_MODEL: ${LLM_MODEL:-qwen3.5:9b}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      WHISPER_URL: ${WHISPER_URL:-http://host.docker.internal:9000/asr}
-      RAW_IN_CONTEXT: ${RAW_IN_CONTEXT:-false}
-    ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${PODCAST_KB_PORT:-8086}:${PODCAST_KB_PORT:-8086}"
+      <<: *podcast-kb-env
+      TRANSCRIBE_CRON: ${TRANSCRIBE_CRON:-}
+      TRANSCRIBE_RUN_ON_START: ${TRANSCRIBE_RUN_ON_START:-true}
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ${PODCAST_OUTPUT_HOST_DIR:-./kb_output}:/data/kb_output
-      - ${PODCAST_MEDIA_HOST_DIR:-./media}:/media:ro
+      # read-write: the find | curl pipeline writes <video>.srt next to each video
+      - ${PODCAST_MEDIA_HOST_DIR:-./media}:/media
+    command: ["python3", "podcast_kb.py", "stack", "--role", "transcriber"]
+  # --- END CODER (main) --------------------------------------------------------
+
+  # --- BEGIN CODER-DIGEST ------------------------------------------------------
+  # Daily digest scheduler: runs digest.py on the cron in digest_config.yaml
+  # (default 08:00 America/Toronto). Editing digest_config.yaml changes the
+  # interest tags, Qwen endpoint and schedule; the schedule is reloaded on change.
+  # No host port is exposed (background cron worker).
+  digest:
+    build:
+      context: .
+      dockerfile: Dockerfile.digest
+    restart: unless-stopped
+    container_name: podcast-kb-digest
+    depends_on:
+      - transcriber
+    environment:
+      DIGEST_CONFIG_PATH: /app/digest_config.yaml
+      PODCAST_KB_DB: /data/kb_output/podcast_kb.sqlite
+      PODCAST_OUTPUT_DIR: /data/kb_output
+      QWEN_API_TYPE: ${QWEN_API_TYPE:-${LLM_API_TYPE:-ollama}}
+      QWEN_API_BASE: ${QWEN_API_BASE:-${OLLAMA_BASE_URL:-${LLM_BASE_URL:-http://host.docker.internal:11434}}}
+      QWEN_MODEL: ${QWEN_MODEL:-${LLM_MODEL:-qwen3.5:9b}}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    volumes:
+      - ./digest_config.yaml:/app/digest_config.yaml:ro
+      - ${PODCAST_OUTPUT_HOST_DIR:-./kb_output}:/data/kb_output
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    command: ["python3", "digest.py", "--daemon"]
+  # --- END CODER-DIGEST --------------------------------------------------------
+
+  # --- BEGIN CODER-CLUSTER -----------------------------------------------------
+  # UMAP/HDBSCAN cluster refresh (default Sun 08:30) + weekly rollup (Sun 09:00).
+  # Interim entrypoint: existing pipeline clustering via podcast_kb.py.
+  # Replace the command with Coder-Cluster's umap_hdbscan.py / weekly rollup once landed.
+  cluster:
+    <<: *podcast-kb-common
+    container_name: podcast-kb-cluster
+    depends_on:
+      - transcriber
+    environment:
+      <<: *podcast-kb-env
+      CLUSTER_RUN_ON_START: ${CLUSTER_RUN_ON_START:-false}
+    volumes: *podcast-kb-data
+    command: ["python3", "podcast_kb.py", "stack", "--role", "cluster"]
+  # --- END CODER-CLUSTER -------------------------------------------------------
+
+  # --- BEGIN CODER-UI ----------------------------------------------------------
+  # FastAPI UI: daily digest, UMAP/HDBSCAN cluster map, useful/not-useful feedback -> SQLite.
+  # Interim entrypoint: existing web:app (web.py).
+  # Replace the command with Coder-UI's FastAPI app once it lands.
+  # Host port 8086 (see README port note); bound to HOST_BIND_IP (default 127.0.0.1;
+  # set HOST_BIND_IP in .env to the LAN IP if the Cloudflare tunnel must reach it).
+  ui:
+    <<: *podcast-kb-common
+    container_name: podcast-kb-ui
+    depends_on:
+      - transcriber
+    environment:
+      <<: *podcast-kb-env
+      PODCAST_KB_PORT: ${PODCAST_KB_PORT:-8086}
+    ports:
+      - "${HOST_BIND_IP:-127.0.0.1}:${PODCAST_KB_PORT:-8086}:${PODCAST_KB_PORT:-8086}"
+    volumes: *podcast-kb-data
     command: ["sh", "-c", "uvicorn web:app --host 0.0.0.0 --port ${PODCAST_KB_PORT:-8086}"]
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${PODCAST_KB_PORT:-8086}/api/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
-
-  podcast-kb-scheduler:
-    build: .
-    container_name: podcast-kb-scheduler
-    restart: unless-stopped
-    depends_on:
-      - podcast-kb-web
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      TZ: ${TZ:-America/Toronto}
-      PODCAST_KB_CONFIG: /app/config.yaml
-      PODCAST_OUTPUT_DIR: /data/kb_output
-      PODCAST_DB: /data/kb_output/podcast_kb.sqlite
-      PODCAST_MEDIA_DIR: /media
-      LLM_API_TYPE: ${LLM_API_TYPE:-ollama}
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434}
-      LLM_MODEL: ${LLM_MODEL:-qwen3.5:9b}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      WHISPER_URL: ${WHISPER_URL:-http://host.docker.internal:9000/asr}
-      RAW_IN_CONTEXT: ${RAW_IN_CONTEXT:-false}
-      DAILY_DIGEST_CRON: ${DAILY_DIGEST_CRON:-0 8 * * *}
-      WEEKLY_ROLLUP_CRON: ${WEEKLY_ROLLUP_CRON:-0 9 * * 0}
-      CLUSTER_REFRESH_CRON: ${CLUSTER_REFRESH_CRON:-30 8 * * 0}
-      INGEST_CRON: ${INGEST_CRON:-}
-    volumes:
-      - ./config.yaml:/app/config.yaml:ro
-      - ${PODCAST_OUTPUT_HOST_DIR:-./kb_output}:/data/kb_output
-      - ${PODCAST_MEDIA_HOST_DIR:-./media}:/media
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    command: ["python3", "scheduler.py"]
+  # --- END CODER-UI ------------------------------------------------------------

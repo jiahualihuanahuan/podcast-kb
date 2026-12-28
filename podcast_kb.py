@@ -27,6 +27,7 @@ Commands:
   python3 podcast_kb.py teach          # Generate a teaching article
   python3 podcast_kb.py map            # Export legacy standalone HTML map
   python3 podcast_kb.py index          # Regenerate INDEX.md
+  python3 podcast_kb.py stack --role transcriber|digest|cluster [--once] [--dry-run]
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -272,14 +274,10 @@ def summarize_transcript(text: str, filename: str) -> Tuple[str, str]:
         result = ""
 
     if not result:
-        result = (
-            f"# {Path(filename).stem}\n\n"
-            "## 核心观点\n(Failed to generate summary)\n\n"
-            "## 关键数据\n- [KEY_DATA] 暂无\n\n"
-            "## 提到的具体产品与策略\n- [STRATEGY] 暂无\n\n"
-            "## 嘉宾观点与身份标记\n- [QUOTE] 暂无\n\n"
-            "## 值得跟进的问题\n- 需重试摘要生成\n"
-        )
+        # Do NOT write a placeholder summary: a placeholder .md would be treated as
+        # "done" and never retried. Returning an empty summary lets the next pass retry.
+        print(f"  Summary generation failed for {filename}; will retry on the next pass.")
+        return "", ""
     title_match = re.search(r"^#\s+(.+)$", result, re.MULTILINE)
     title = title_match.group(1).strip() if title_match else Path(filename).stem
     return title, result
@@ -340,6 +338,8 @@ def process_srt(path: Path, conn: sqlite3.Connection) -> bool:
 
     # Layer 3: structured Markdown summary
     title, summary_md = summarize_transcript(clean, filename)
+    if not summary_md:
+        return False
     md_path = out_dir / f"{path.stem}.md"
     md_path.write_text(summary_md + "\n", encoding="utf-8")
 
@@ -367,12 +367,15 @@ def update_index(conn: sqlite3.Connection) -> None:
 # ---------------------------------------------------------------------------
 # Stage commands
 # ---------------------------------------------------------------------------
+class StageError(RuntimeError):
+    """Raised when a pipeline stage cannot complete (missing input, failed dependency)."""
+
+
 def transcribe_only() -> None:
     """Whisper only: create missing SRTs using the exact find | curl pipeline (no ffmpeg)."""
     root = Path(APP_CONFIG["paths"]["media_dir"])
-    if not root.exists():
-        print(f"Media directory not found: {root}")
-        return
+    if not root.is_dir():
+        raise StageError(f"Media directory not found: {root} (set PODCAST_MEDIA_DIR)")
     transcribe_missing_via_shell()
     print("Transcription pass complete.")
 
@@ -380,9 +383,12 @@ def transcribe_only() -> None:
 def summarize_only() -> None:
     """Strip SRT timestamps to .txt (Layer 2) and generate structured Markdown summaries (Layer 3)."""
     root = Path(APP_CONFIG["paths"]["media_dir"])
+    if not root.is_dir():
+        raise StageError(f"Media directory not found: {root} (set PODCAST_MEDIA_DIR)")
     out = Path(APP_CONFIG["paths"]["output_dir"])
     out.mkdir(parents=True, exist_ok=True)
     count = 0
+    failed = 0
     for srt in sorted(root.rglob("*.srt")):
         md = out / f"{srt.stem}.md"
         if md.exists():
@@ -392,11 +398,17 @@ def summarize_only() -> None:
         clean = clean_srt(raw)
         if len(clean) < 200:
             continue
+        # Layer 2 is written even if the LLM is down, so the plain text is never lost.
         save_plain_text_layer(srt, clean, out)
         _, summary_md = summarize_transcript(clean, srt.name)
+        if not summary_md:
+            failed += 1
+            continue
         md.write_text(summary_md + "\n", encoding="utf-8")
         count += 1
-    print(f"Summarized {count} new episode(s).")
+    print(f"Summarized {count} new episode(s); {failed} failed.")
+    if failed:
+        raise StageError(f"{failed} summary(ies) failed to generate; they will be retried on the next pass.")
 
 
 def digest_only() -> None:
@@ -437,9 +449,17 @@ def digest_only() -> None:
 
 
 def process_all() -> None:
-    transcribe_only()
-    summarize_only()
-    digest_only()
+    """transcribe -> summarize -> ingest. Later stages still run if an earlier stage
+    fails (existing SRTs can still be summarized), then the failure is re-raised."""
+    errors: List[str] = []
+    for name, stage in (("transcribe", transcribe_only), ("summarize", summarize_only), ("ingest", digest_only)):
+        try:
+            stage()
+        except (StageError, RuntimeError, FileNotFoundError) as exc:
+            print(f"[stage {name}] ERROR: {exc}")
+            errors.append(f"{name}: {exc}")
+    if errors:
+        raise StageError("; ".join(errors))
 
 
 # ---------------------------------------------------------------------------
@@ -536,6 +556,121 @@ def watch() -> None:
     observer.join()
 
 
+
+# ---------------------------------------------------------------------------
+# Docker Compose stack roles (one long-running process per compose service)
+# ---------------------------------------------------------------------------
+# Each role runs its job once at start when configured, then on its cron schedule
+# (America/Toronto by default), so `docker compose up` needs no manual scripts.
+#   transcriber : transcribe_missing.sh (find | curl) -> summarize -> ingest
+#   digest      : daily Chinese learning digest (existing pipeline implementation)
+#   cluster     : UMAP/HDBSCAN cluster refresh + weekly rollup (existing implementation)
+# Environment (all optional):
+#   TRANSCRIBE_CRON            default: INGEST_CRON if set, else "20 * * * *"
+#   TRANSCRIBE_RUN_ON_START    default true
+#   DIGEST_RUN_ON_START        default false
+#   CLUSTER_RUN_ON_START       default false
+
+STACK_ROLES = ("transcriber", "digest", "cluster")
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    raise StageError(f"Invalid {name} value: {raw!r}. Expected true or false.")
+
+
+def _run_job_safely(name: str, fn) -> bool:
+    """Run one scheduled job; log failures and keep the service alive for the next run."""
+    started = datetime.now(timezone.utc).isoformat()
+    print(f"[{started}] job {name}: start", flush=True)
+    try:
+        fn()
+    except Exception as exc:  # keep the long-running service alive; surface the error
+        print(f"[{datetime.now(timezone.utc).isoformat()}] job {name}: ERROR: {exc}", flush=True)
+        return False
+    print(f"[{datetime.now(timezone.utc).isoformat()}] job {name}: done", flush=True)
+    return True
+
+
+def stack_jobs(role: str) -> List[Tuple[str, str, Any]]:
+    """Return [(job_id, cron_expr, callable)] for a compose stack role."""
+    from learning_pipeline import run_daily_digest, run_topic_clustering, run_weekly_rollup
+
+    if role not in STACK_ROLES:
+        raise StageError(f"Unknown stack role {role!r}. Expected one of: {', '.join(STACK_ROLES)}")
+    cfg = load_config()
+    sched = cfg["schedule"]
+    if role == "transcriber":
+        cron = (os.getenv("TRANSCRIBE_CRON") or "").strip() or sched.get("ingest_cron") or "20 * * * *"
+        return [("transcribe_summarize_ingest", cron, process_all)]
+    if role == "digest":
+        return [("daily_digest", sched["daily_digest_cron"], lambda: run_daily_digest(load_config()))]
+    return [
+        ("cluster_refresh", sched["cluster_refresh_cron"], lambda: run_topic_clustering(load_config())),
+        ("weekly_rollup", sched["weekly_rollup_cron"], lambda: run_weekly_rollup(load_config())),
+    ]
+
+
+def run_stack_role(role: str, once: bool = False, dry_run: bool = False) -> int:
+    """Entry point used by docker-compose.yml for the transcriber/digest/cluster services."""
+    from zoneinfo import ZoneInfo
+
+    cfg = load_config()
+    jobs = stack_jobs(role)
+    tz = ZoneInfo(cfg["schedule"]["timezone"])
+
+    if once:
+        ok = all([_run_job_safely(job_id, fn) for job_id, _, fn in jobs])
+        return 0 if ok else 1
+
+    from apscheduler.schedulers.blocking import BlockingScheduler
+    from apscheduler.triggers.cron import CronTrigger
+
+    scheduler = BlockingScheduler(timezone=tz)
+    for job_id, cron, fn in jobs:
+        try:
+            trigger = CronTrigger.from_crontab(cron, timezone=tz)
+        except ValueError as exc:
+            raise StageError(f"Invalid cron expression for job {job_id}: {cron!r} ({exc})") from exc
+        scheduler.add_job(
+            _run_job_safely,
+            trigger,
+            args=[job_id, fn],
+            id=job_id,
+            misfire_grace_time=3600,
+            coalesce=True,
+            max_instances=1,
+        )
+        print(f"role={role} job={job_id} cron='{cron}' tz={tz}", flush=True)
+
+    run_on_start = {
+        "transcriber": _env_bool("TRANSCRIBE_RUN_ON_START", True),
+        "digest": _env_bool("DIGEST_RUN_ON_START", False),
+        "cluster": _env_bool("CLUSTER_RUN_ON_START", False),
+    }[role]
+
+    if dry_run:
+        print(f"role={role} run_on_start={run_on_start} (dry run)", flush=True)
+        return 0
+
+    if run_on_start:
+        for job_id, _, fn in jobs:
+            _run_job_safely(job_id, fn)
+
+    print(f"role={role}: scheduler started", flush=True)
+    try:
+        scheduler.start()
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    return 0
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -568,6 +703,11 @@ def main() -> None:
     sub.add_parser("teach", help="Generate a teaching article")
     sub.add_parser("map", help="Run topic clustering and print summary JSON")
     sub.add_parser("index", help="Regenerate INDEX.md")
+
+    p_stack = sub.add_parser("stack", help="Run a Docker Compose service role (transcriber | digest | cluster)")
+    p_stack.add_argument("--role", choices=list(STACK_ROLES), required=True)
+    p_stack.add_argument("--once", action="store_true", help="Run the role's job(s) once and exit")
+    p_stack.add_argument("--dry-run", action="store_true", help="Validate schedule and print jobs, then exit")
 
     args = parser.parse_args()
 
@@ -623,7 +763,14 @@ def main() -> None:
         update_index(conn)
         conn.close()
         print("INDEX.md updated.")
+    elif args.cmd == "stack":
+        return run_stack_role(args.role, once=args.once, dry_run=args.dry_run)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(main() or 0)
+    except StageError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
