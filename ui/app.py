@@ -328,5 +328,5 @@ app = create_app()
 if __name__ == "__main__":
     import uvicorn
 
-    port = int(os.getenv("UI_PORT", "8087"))
+    port = int(os.getenv("UI_PORT", "8086"))
     uvicorn.run("ui.app:app", host="0.0.0.0", port=port)

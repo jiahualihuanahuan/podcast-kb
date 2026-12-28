@@ -132,7 +132,7 @@ services:
   # --- BEGIN CODER-UI ----------------------------------------------------------
   # FastAPI UI & SQLite Feedback API (Northyard style): daily digest, UMAP/HDBSCAN
   # cluster map, useful/not-useful buttons -> SQLite topic weighting.
-  # Host port 8087 (registered in /workspace/homelab-research/ports.md).
+  # Host port 8086 (registered in /workspace/homelab-research/ports.md).
   ui:
     build:
       context: .
@@ -146,23 +146,24 @@ services:
         required: false
     environment:
       TZ: ${TZ:-America/Toronto}
-      UI_PORT: ${UI_PORT:-8087}
+      UI_PORT: ${UI_PORT:-8086}
       DATA_DIR: /data/kb_output
       PODCAST_OUTPUT_DIR: /data/kb_output
       FEEDBACK_DB_PATH: /data/kb_output/podcast_kb.sqlite
+      PODCAST_KB_DB: /data/kb_output/podcast_kb.sqlite
       DIGEST_DIR: /data/kb_output/digests
       CLUSTERS_DIR: /data/kb_output/clusters
       CLUSTER_MAP_PATH: /data/kb_output/cluster_map.json
       PODCAST_KB_CONFIG: /app/config.yaml
       DIGEST_CONFIG_PATH: /app/digest_config.yaml
     ports:
-      - "${UI_BIND_HOST:-0.0.0.0}:${UI_PORT:-8087}:${UI_PORT:-8087}"
+      - "${HOST_BIND_IP:-127.0.0.1}:${UI_PORT:-8086}:${UI_PORT:-8086}"
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ./digest_config.yaml:/app/digest_config.yaml:ro
       - ${PODCAST_OUTPUT_HOST_DIR:-./kb_output}:/data/kb_output
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${UI_PORT:-8087}/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${UI_PORT:-8086}/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3

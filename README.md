@@ -289,22 +289,22 @@ pytest -v tests/test_digest.py   # 简报单元测试
 
 ### 8.1 访问地址与端口
 
-- **默认地址**：`http://localhost:8087`（端口 `8087` 已登记于 `/workspace/homelab-research/ports.md`）
+- **默认地址**：`http://localhost:8086`（端口 `8086` 已登记于 `/workspace/homelab-research/ports.md`）
 - **Docker Compose 一键启动**：
   ```bash
   docker compose up -d
   ```
 - **本地开发启动**：
   ```bash
-  uvicorn ui.app:app --host 0.0.0.0 --port 8087
+  uvicorn ui.app:app --host 0.0.0.0 --port 8086
   ```
 
 ### 8.2 关键环境变量
 
 | 变量名 | 默认值 | 说明 |
 |---|---|---|
-| `UI_BIND_HOST` | `0.0.0.0` | 宿主机监听地址（按需在 `.env` 中配置） |
-| `UI_PORT` | `8087` | UI 服务端口 |
+| `HOST_BIND_IP` | `127.0.0.1` | 宿主机监听地址（默认仅本机；经 Cloudflare Tunnel 暴露时在 `.env` 中设为宿主机局域网 IP） |
+| `UI_PORT` | `8086` | UI 服务端口 |
 | `DATA_DIR` / `PODCAST_OUTPUT_DIR` | `./kb_output` | 共享数据目录 |
 | `FEEDBACK_DB_PATH` / `PODCAST_DB` | `<DATA_DIR>/podcast_kb.sqlite` | 共享 SQLite 数据库路径（WAL 模式） |
 | `DIGEST_DIR` / `DIGEST_PATH` | `<DATA_DIR>/digests` | 每日简报目录或单个简报文件（支持 JSON 与 Markdown） |
@@ -326,20 +326,20 @@ pytest -v tests/test_digest.py   # 简报单元测试
 
 ```bash
 # 1) 对今日简报条目提交「有用」反馈
-curl -X POST http://localhost:8087/api/feedback \
+curl -X POST http://localhost:8086/api/feedback \
   -H "Content-Type: application/json" \
   -d '{"target_type":"digest_item","target_id":"1","topic_ids":["reits","etfs"],"vote":"useful","title":"REITs 现金流拆解"}'
 
 # 2) 对主题聚类提交「无用」反馈
-curl -X POST http://localhost:8087/api/feedback \
+curl -X POST http://localhost:8086/api/feedback \
   -H "Content-Type: application/json" \
   -d '{"target_type":"cluster","target_id":"2","topic_ids":["cluster:2"],"vote":"not_useful","title":"短线噪音"}'
 
 # 3) 查询当前主题选择权重
-curl http://localhost:8087/api/weights
+curl http://localhost:8086/api/weights
 
 # 4) 查询近期反馈记录
-curl "http://localhost:8087/api/feedback?vote=useful&limit=20"
+curl "http://localhost:8086/api/feedback?vote=useful&limit=20"
 ```
 
 ### 8.4 反馈信号如何加权未来主题选择
