@@ -99,19 +99,34 @@ services:
   # --- END CODER-DIGEST --------------------------------------------------------
 
   # --- BEGIN CODER-CLUSTER -----------------------------------------------------
-  # UMAP/HDBSCAN cluster refresh (default Sun 08:30) + weekly rollup (Sun 09:00).
-  # Interim entrypoint: existing pipeline clustering via podcast_kb.py.
-  # Replace the command with Coder-Cluster's umap_hdbscan.py / weekly rollup once landed.
+  # UMAP/HDBSCAN incremental chunk embedding + cluster map (default Sun 08:30)
+  # and weekly cross-episode Chinese consensus rollup (default Sun 09:00).
+  # Writes chunk_clusters + topic_rollups to SQLite and exports
+  # /data/kb_output/clusters/cluster_map.json. No host port exposed.
   cluster:
-    <<: *podcast-kb-common
+    build:
+      context: .
+      dockerfile: Dockerfile.cluster
     container_name: podcast-kb-cluster
+    restart: unless-stopped
     depends_on:
       - transcriber
+    env_file:
+      - path: .env
+        required: false
     environment:
       <<: *podcast-kb-env
-      CLUSTER_RUN_ON_START: ${CLUSTER_RUN_ON_START:-false}
+      CLUSTER_MAP_PATH: ${CLUSTER_MAP_PATH:-/data/kb_output/clusters/cluster_map.json}
+      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-ollama}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      ROLLUP_LOOKBACK_DAYS: ${ROLLUP_LOOKBACK_DAYS:-7}
+      CLUSTER_EMBED_MISSING: ${CLUSTER_EMBED_MISSING:-true}
+      CLUSTER_RUN_ON_STARTUP: ${CLUSTER_RUN_ON_STARTUP:-true}
     volumes: *podcast-kb-data
-    command: ["python3", "podcast_kb.py", "stack", "--role", "cluster"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["schedule"]
   # --- END CODER-CLUSTER -------------------------------------------------------
 
   # --- BEGIN CODER-UI ----------------------------------------------------------
@@ -152,3 +167,4 @@ services:
       timeout: 5s
       retries: 3
   # --- END CODER-UI ------------------------------------------------------------
+

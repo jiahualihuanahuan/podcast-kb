@@ -355,3 +355,46 @@ curl "http://localhost:8087/api/feedback?vote=useful&limit=20"
 
   weights = topic_weight_map("./kb_output/podcast_kb.sqlite")
   ```
+
+---
+
+## 主题聚类与每周跨集汇总（Cluster & Weekly Rollup）
+
+本模块由 `umap_hdbscan.py`、`weekly_rollup.py` 与独立容器 `podcast-kb-cluster`（`Dockerfile.cluster`）组成，与现有 SQLite 数据库及 FastAPI UI（`/api/clusters`、`/api/rollups`）完全对齐，无需暴露额外 HTTP 端口。
+
+### 1. 增量切片向量化与 UMAP + HDBSCAN 聚类（`umap_hdbscan.py`）
+
+- **输入**：读取 `chunks` 表中按小节标题切分的 500–800 字主题切片（`section_title` + `text`）。
+- **增量 Embedding**：通过附加表 `chunk_embedding_meta` 记录每个切片的 SHA-256 `content_hash`，仅对缺失或内容变更的切片调用向量模型，结果以 `float32` BLOB 写入 `chunks.embedding`（保留已有预计算向量，不重复计算）。
+- **可配置向量后端（环境变量）**：
+  - `EMBEDDING_BACKEND`：`ollama`（默认，优先 `/api/embed` 并兼容 `/api/embeddings`）、`openai`（`/v1/embeddings`）或 `sentence_transformers`
+  - `EMBEDDING_MODEL`：向量模型名（Ollama 默认 `nomic-embed-text`）
+  - `OLLAMA_BASE_URL` / `EMBEDDING_BASE_URL`：服务地址（默认 `http://host.docker.internal:11434`）
+- **聚类与小样本保护**：样本数 `>= 6` 时运行 `UMAP(2D) + HDBSCAN`（自动裁剪 `n_neighbors` / `min_cluster_size`）；`0 / 1 / 2..5` 切片时安全降级（`none` / `single_point` / `svd_kmeans_fallback`），绝不崩溃。
+- **输出**：
+  - SQLite 表 `chunk_clusters`（直接供 `GET /api/clusters` 渲染）及审计表 `cluster_runs`
+  - JSON 地图文件 `${CLUSTER_MAP_PATH:-./kb_output/clusters/cluster_map.json}`（含 `clusters` 摘要、关键词、质心坐标与全部 2D `points`）
+
+### 2. 每周跨集主题共识汇总（`weekly_rollup.py`）
+
+- **聚合逻辑**：按 `chunk_clusters` 发现的主题聚类分组，统计最近 N 天（默认 `--days 7`）跨多期节目（默认 `--min-episodes 2`）的切片，调用可配置 LLM 输出简体中文多集共识、关键要点与分歧/前提。
+- **离线回退**：LLM 不可达或指定 `--offline-fallback` 时自动启用中文抽取式汇总，保证任务不中断。
+- **输出**：
+  - SQLite 表 `topic_rollups`（`topic_id` 为 `cluster_<id>`，直接供 `GET /api/rollups` 展示）
+  - Markdown 与 JSON 报告：`kb_output/rollups/weekly_cluster_rollup_<YYYY-Www>.md` 与 `.json`
+
+### 3. Docker Compose 与命令行用法
+
+```bash
+# 随整个栈一键启动（自动按 cron 刷新聚类并每周生成跨集汇总）
+docker compose up -d
+
+# 手动单次执行增量向量化 + 聚类
+docker compose run --rm cluster cluster
+
+# 手动单次执行近 7 天跨集主题汇总
+docker compose run --rm cluster rollup --days 7
+
+# 本地单测
+.venv/bin/pytest -v tests/test_clustering.py tests/test_weekly_rollup.py
+```
