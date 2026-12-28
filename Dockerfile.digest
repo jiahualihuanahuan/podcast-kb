@@ -1,0 +1,18 @@
+# Digest scheduler image for the daily learning brief.
+# Kept separate from the main Dockerfile so the digest job can be built on its own.
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DIGEST_CONFIG_PATH=/app/digest_config.yaml
+
+RUN apt-get update && apt-get install -y --no-install-recommends tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir "pyyaml>=6.0" "requests>=2.31" "apscheduler>=3.10"
+
+COPY digest.py digest_config.yaml ./
+
+CMD ["python3", "digest.py", "--daemon"]

@@ -1,0 +1,102 @@
+# =============================================================================
+# podcast-kb 每日学习简报 (Daily Learning Digest) — 单一可编辑配置文件
+# =============================================================================
+# 修改本文件即可调整：兴趣标签、cron 时间与时区、本地 Qwen 端点。
+# 容器内的 scheduler 服务会监听本文件的改动，cron 或时区变化后自动重新调度，
+# 无需重建镜像。
+#
+# 环境变量可覆盖本文件中的值（优先级更高）：
+#   DIGEST_CONFIG_PATH   本配置文件路径（默认：与 digest.py 同目录的 digest_config.yaml）
+#   PODCAST_KB_DB / PODCAST_DB          SQLite 数据库路径
+#   PODCAST_OUTPUT_DIR                 输出目录（简报 Markdown 默认写到 <output_dir>/digests）
+#   DIGEST_OUTPUT_DIR                  简报 Markdown 输出目录
+#   QWEN_API_BASE / LLM_BASE_URL       Qwen 端点地址
+#   QWEN_API_TYPE / LLM_API_TYPE       ollama 或 openai（OpenAI 兼容 / vLLM）
+#   QWEN_MODEL / LLM_MODEL             模型名
+#   LLM_API_KEY                        仅当端点需要鉴权时在 .env 中设置，切勿写入本文件
+#   DAILY_DIGEST_CRON                  cron 表达式
+#   TZ                                 时区
+#
+# 安全：不要在本文件中写入任何密钥或局域网 IP。
+
+# -----------------------------------------------------------------------------
+# 定时：每天 08:00 America/Toronto
+# -----------------------------------------------------------------------------
+schedule:
+  cron: "0 8 * * *"          # 标准 5 段 crontab：分 时 日 月 周
+  timezone: "America/Toronto"
+
+# -----------------------------------------------------------------------------
+# 本地 Qwen 端点
+#   api_type: "ollama" -> POST {base_url}/api/generate
+#   api_type: "openai" -> POST {base_url}/v1/chat/completions （vLLM 等 OpenAI 兼容服务）
+# 容器内访问宿主机服务请使用 host.docker.internal；如需局域网地址请放在 .env。
+# -----------------------------------------------------------------------------
+qwen:
+  api_type: "ollama"
+  base_url: "http://host.docker.internal:11434"
+  model: "qwen3.5:9b"
+  temperature: 0.2
+  timeout_sec: 600
+  num_ctx: 32768
+
+# -----------------------------------------------------------------------------
+# 数据与输出
+# -----------------------------------------------------------------------------
+paths:
+  db_path: "./kb_output/podcast_kb.sqlite"
+  output_dir: "./kb_output/digests"
+  write_markdown: true
+
+# -----------------------------------------------------------------------------
+# 简报参数
+# -----------------------------------------------------------------------------
+digest:
+  target_chars: 300          # 约 300 字中文简报
+  max_items: 6               # 每期简报最多纳入的节目数
+  lookback_days: 7           # 只看最近 N 天处理的节目；0 表示不限制
+  max_candidates: 40         # 单次最多评估的候选节目数
+  min_relevance: 0.5         # Qwen 判定相关度达到该值才算匹配
+  max_context_chars: 2500    # 每个节目送入 Qwen 的摘要最大字符数
+  raw_in_context: false      # 默认只用结构化摘要，不把原始转写送入 Qwen
+
+# -----------------------------------------------------------------------------
+# 兴趣标签（语义过滤）。可增删；id 必须唯一。
+# keywords 仅在 Qwen 分类失败时作为回退匹配使用。
+# -----------------------------------------------------------------------------
+interest_tags:
+  - id: "covered_calls"
+    label: "covered calls"
+    label_zh: "备兑看涨期权"
+    description: "备兑看涨期权、期权收益型 ETF、增强收益、上行收益被封顶、展期策略"
+    keywords: ["covered call", "covered calls", "option income", "备兑", "看涨期权", "期权收益", "JEPI", "JEPQ", "XYLD", "QYLD"]
+
+  - id: "reits"
+    label: "REITs"
+    label_zh: "房地产信托"
+    description: "房地产投资信托、商业地产收益率、FFO、AFFO、资本化率、抵押型 REIT"
+    keywords: ["reit", "reits", "real estate investment trust", "ffo", "affo", "cap rate", "房地产信托", "商业地产"]
+
+  - id: "etfs"
+    label: "ETFs"
+    label_zh: "ETF"
+    description: "交易所交易基金、指数投资、管理费率、跟踪误差、分红与收益型 ETF"
+    keywords: ["etf", "etfs", "index fund", "expense ratio", "dividend etf", "income etf", "指数基金", "宽基"]
+
+  - id: "retirement_tax"
+    label: "retirement/tax"
+    label_zh: "退休与税务"
+    description: "退休规划、税务效率、RRSP、TFSA、FHSA、401k、IRA、资本利得税、股息税、提取顺序"
+    keywords: ["retirement", "rrsp", "tfsa", "fhsa", "401k", "roth", "capital gains", "withholding tax", "退休", "养老", "税务", "免税"]
+
+  - id: "china_a_shares"
+    label: "China A-shares"
+    label_zh: "中国 A 股"
+    description: "中国 A 股、沪深300、中证500、上交所、深交所、央行政策、刺激政策、内需"
+    keywords: ["a-share", "a-shares", "csi 300", "csi 500", "pboc", "a股", "沪深300", "中证500", "上证", "中国股市"]
+
+  - id: "market_structure"
+    label: "market structure"
+    label_zh: "市场结构"
+    description: "市场微观结构、流动性、订单流、做市商、ETF 申赎机制、波动率、信用利差"
+    keywords: ["market structure", "liquidity", "market maker", "order flow", "bid-ask", "volatility", "vix", "credit spread", "流动性", "市场结构", "做市商", "波动率"]

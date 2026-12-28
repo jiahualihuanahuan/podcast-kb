@@ -245,3 +245,38 @@ python3 podcast_kb.py weights
 ```bash
 pytest -v
 ```
+
+---
+
+## 每日学习简报服务 (Coder-Digest: Daily Digest Scheduler)
+
+每日学习简报由独立脚本 `digest.py` 生成，所有可调参数集中在单一可编辑配置文件 **`digest_config.yaml`**：
+
+- `interest_tags`：兴趣标签（默认 covered calls、REITs、ETFs、retirement/tax、China A-shares、market structure），用于 Qwen 语义过滤。
+- `schedule.cron` / `schedule.timezone`：默认 `"0 8 * * *"` 与 `America/Toronto`。scheduler 会监听配置文件改动并自动重新调度。
+- `qwen`：本地 Qwen 端点（`api_type: ollama` 或 `openai` 即 OpenAI 兼容 `/v1/chat/completions`）、模型与超时。
+- `paths` / `digest`：数据库路径、Markdown 输出目录、约 300 字目标长度、回看天数、最多条目数等。
+
+环境变量可覆盖配置：`DIGEST_CONFIG_PATH`、`PODCAST_KB_DB`（或 `PODCAST_DB`）、`DIGEST_OUTPUT_DIR`（或 `PODCAST_OUTPUT_DIR`）、`QWEN_API_BASE`（或 `LLM_BASE_URL`）、`QWEN_API_TYPE`（或 `LLM_API_TYPE`）、`QWEN_MODEL`（或 `LLM_MODEL`）、`DAILY_DIGEST_CRON`、`TZ`。请勿把密钥或局域网 IP 写进仓库文件，放在 `.env` 中。
+
+### 运行方式
+
+`docker compose up -d --build` 会启动 compose 中的 `digest` 服务（镜像 `Dockerfile.digest`），容器内执行 `python3 digest.py --daemon`，按 `digest_config.yaml` 的 cron 每天定时生成简报。该服务不暴露宿主机端口。
+
+手动运行（本地或容器内）：
+
+```bash
+python3 digest.py --once          # 立即执行一次简报
+python3 digest.py --dry-run       # 只做语义过滤并打印结果，不写库、不标记已处理
+python3 digest.py --daemon       # 按配置文件中的 cron 常驻运行
+python3 digest.py --check-config # 校验配置并打印 cron、时区与标签
+pytest -v tests/test_digest.py   # 简报单元测试
+```
+
+### 处理流程与存储
+
+1. 从 SQLite `episodes` 读取最近 `lookback_days` 天内、尚未被简报评估过的节目（结构化摘要）。
+2. 调用本地 Qwen 做语义分类，返回 JSON；若 Qwen 不可用或返回无法解析，则回退到关键词匹配。
+3. 对匹配的节目调用 Qwen 生成约 300 字中文简报，正文包含来源文件名，末尾附一行 `为什么重要：...`。
+4. 结果写入 `daily_digests`（兼容原有 `brief_zh` 字段，并补充 `content_zh`、`matched_tags`、`source_files`、`why_it_matters`、`status`），条目写入 `digest_items`，已评估节目记录在 `digest_processed_items` 与 `digest_processed_episodes`，保证不重复处理。可选输出 Markdown 到 `kb_output/digests/`。
+5. 没有新节目或没有匹配节目时正常结束，不写入空简报。
