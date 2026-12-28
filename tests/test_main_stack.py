@@ -209,3 +209,51 @@ def test_no_lan_ip_or_secrets_in_owned_files():
     for rel in ("docker-compose.yml", ".env.example", "Dockerfile", "transcribe_missing.sh", "podcast_kb.py"):
         text = (REPO / rel).read_text(encoding="utf-8")
         assert "192.168." not in text, rel
+
+
+def test_cluster_map_path_aligned_between_cluster_and_ui():
+    services = _compose()["services"]
+    expected = "${CLUSTER_MAP_PATH:-/data/kb_output/clusters/cluster_map.json}"
+    cluster_path = services["cluster"]["environment"]["CLUSTER_MAP_PATH"]
+    ui_path = services["ui"]["environment"]["CLUSTER_MAP_PATH"]
+    assert cluster_path == ui_path == expected
+    # cluster code default (when CLUSTER_MAP_PATH unset) is <output_dir>/clusters/cluster_map.json
+    src = (REPO / "umap_hdbscan.py").read_text(encoding="utf-8")
+    assert '"clusters" / "cluster_map.json"' in src
+
+
+def test_interest_tags_single_source_is_digest_config():
+    cfg_yaml = yaml.safe_load((REPO / "config.yaml").read_text(encoding="utf-8"))
+    assert "interest_tags" not in cfg_yaml
+    digest_yaml = yaml.safe_load((REPO / "digest_config.yaml").read_text(encoding="utf-8"))
+    assert digest_yaml["interest_tags"]
+    from config_loader import load_config
+
+    cfg = load_config()
+    assert [t["id"] for t in cfg["interest_tags"]] == [t["id"] for t in digest_yaml["interest_tags"]]
+    assert Path(cfg["_interest_tags_path"]).name == "digest_config.yaml"
+    from ui.data_loaders import load_interest_tags
+
+    assert set(load_interest_tags()) == {t["id"] for t in digest_yaml["interest_tags"]}
+
+
+def test_interest_tags_in_config_yaml_is_rejected(tmp_path: Path):
+    from config_loader import ConfigError, load_config
+
+    bad = tmp_path / "config.yaml"
+    bad.write_text(
+        (REPO / "config.yaml").read_text(encoding="utf-8") + '\ninterest_tags:\n  - id: x\n    label: X\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "digest_config.yaml").write_text((REPO / "digest_config.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(ConfigError, match="digest_config.yaml"):
+        load_config(bad)
+
+
+def test_services_reading_tags_have_digest_config():
+    services = _compose()["services"]
+    for name in ("transcriber", "digest", "cluster", "ui"):
+        vols = services[name]["volumes"]
+        assert any("digest_config.yaml" in v for v in vols), name
+    for dockerfile in ("Dockerfile", "Dockerfile.cluster", "Dockerfile.digest"):
+        assert "digest_config.yaml" in (REPO / dockerfile).read_text(encoding="utf-8"), dockerfile

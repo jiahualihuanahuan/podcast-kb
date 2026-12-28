@@ -64,7 +64,7 @@ def load_config(config_path: Optional[str | Path] = None) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         raise ConfigError(f"Config file {cfg_file} must be a YAML mapping.")
 
-    required_sections = ("paths", "whisper", "llm", "embeddings", "interest_tags", "digest", "rollup", "clustering", "feedback", "schedule", "server")
+    required_sections = ("paths", "whisper", "llm", "embeddings", "digest", "rollup", "clustering", "feedback", "schedule", "server")
     missing = [s for s in required_sections if s not in raw]
     if missing:
         raise ConfigError(f"Config {cfg_file} is missing required section(s): {', '.join(missing)}")
@@ -134,14 +134,26 @@ def load_config(config_path: Optional[str | Path] = None) -> Dict[str, Any]:
         raise ConfigError("embeddings.chunk_min_chars must be > 0 and <= embeddings.chunk_max_chars.")
     cfg["embeddings"] = embeddings
 
-    tags = cfg["interest_tags"]
+    # interest_tags: single source of truth is digest_config.yaml (DIGEST_CONFIG_PATH overrides).
+    if "interest_tags" in cfg:
+        raise ConfigError(
+            f"interest_tags must not be defined in {cfg_file}; edit interest_tags in digest_config.yaml instead."
+        )
+    tags_file = Path(os.getenv("DIGEST_CONFIG_PATH") or (base_dir / "digest_config.yaml"))
+    if not tags_file.is_file():
+        raise ConfigError(f"Interest tags file not found: {tags_file} (set DIGEST_CONFIG_PATH or add digest_config.yaml).")
+    try:
+        tags_raw = yaml.safe_load(tags_file.read_text(encoding="utf-8")) or {}
+    except Exception as exc:
+        raise ConfigError(f"Failed to parse YAML config {tags_file}: {exc}") from exc
+    tags = tags_raw.get("interest_tags") if isinstance(tags_raw, dict) else None
     if not isinstance(tags, list) or not tags:
-        raise ConfigError("interest_tags must be a non-empty list in config.yaml.")
+        raise ConfigError(f"interest_tags must be a non-empty list in {tags_file}.")
     seen_ids = set()
     normalized_tags: List[Dict[str, Any]] = []
     for idx, tag in enumerate(tags):
         if not isinstance(tag, dict) or not tag.get("id") or not tag.get("label"):
-            raise ConfigError(f"interest_tags[{idx}] must include 'id' and 'label'.")
+            raise ConfigError(f"interest_tags[{idx}] in {tags_file} must include 'id' and 'label'.")
         tid = str(tag["id"]).strip()
         if tid in seen_ids:
             raise ConfigError(f"Duplicate interest tag id: {tid!r}")
@@ -154,6 +166,7 @@ def load_config(config_path: Optional[str | Path] = None) -> Dict[str, Any]:
             "keywords": [str(k).strip() for k in (tag.get("keywords") or []) if str(k).strip()],
         })
     cfg["interest_tags"] = normalized_tags
+    cfg["_interest_tags_path"] = str(tags_file)
 
     schedule = dict(cfg["schedule"])
     if os.getenv("TZ"):

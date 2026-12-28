@@ -14,9 +14,9 @@
 #   LLM:     OLLAMA_BASE_URL (alias) or LLM_BASE_URL, default http://host.docker.internal:11434
 #   Whisper: WHISPER_BASE_URL (alias) or WHISPER_URL, default http://host.docker.internal:9000/asr
 #
-# Teammate blocks (CODER-DIGEST / CODER-CLUSTER / CODER-UI) currently call the
-# pipeline code already in this repo. When a teammate lands a dedicated
-# entrypoint, only the command/volumes inside that marked block change.
+# interest_tags: single source of truth is digest_config.yaml (mounted into every
+# service that reads tags). Cluster map: cluster writes and ui reads
+# /data/kb_output/clusters/cluster_map.json (CLUSTER_MAP_PATH).
 
 x-podcast-kb-common: &podcast-kb-common
   build: .
@@ -63,6 +63,7 @@ services:
       TRANSCRIBE_RUN_ON_START: ${TRANSCRIBE_RUN_ON_START:-true}
     volumes:
       - ./config.yaml:/app/config.yaml:ro
+      - ./digest_config.yaml:/app/digest_config.yaml:ro
       - ${PODCAST_OUTPUT_HOST_DIR:-./kb_output}:/data/kb_output
       # read-write: the find | curl pipeline writes <video>.srt next to each video
       - ${PODCAST_MEDIA_HOST_DIR:-./media}:/media
@@ -123,7 +124,10 @@ services:
       ROLLUP_LOOKBACK_DAYS: ${ROLLUP_LOOKBACK_DAYS:-7}
       CLUSTER_EMBED_MISSING: ${CLUSTER_EMBED_MISSING:-true}
       CLUSTER_RUN_ON_STARTUP: ${CLUSTER_RUN_ON_STARTUP:-true}
-    volumes: *podcast-kb-data
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./digest_config.yaml:/app/digest_config.yaml:ro
+      - ${PODCAST_OUTPUT_HOST_DIR:-./kb_output}:/data/kb_output
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: ["schedule"]
@@ -153,7 +157,7 @@ services:
       PODCAST_KB_DB: /data/kb_output/podcast_kb.sqlite
       DIGEST_DIR: /data/kb_output/digests
       CLUSTERS_DIR: /data/kb_output/clusters
-      CLUSTER_MAP_PATH: /data/kb_output/cluster_map.json
+      CLUSTER_MAP_PATH: ${CLUSTER_MAP_PATH:-/data/kb_output/clusters/cluster_map.json}
       PODCAST_KB_CONFIG: /app/config.yaml
       DIGEST_CONFIG_PATH: /app/digest_config.yaml
     ports:

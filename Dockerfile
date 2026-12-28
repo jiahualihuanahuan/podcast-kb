@@ -11,7 +11,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY config.yaml config_loader.py db.py llm_client.py learning_pipeline.py podcast_kb.py web.py scheduler.py transcribe_missing.sh process_new_srts.sh ./
+COPY config.yaml digest_config.yaml config_loader.py db.py llm_client.py learning_pipeline.py podcast_kb.py web.py scheduler.py transcribe_missing.sh process_new_srts.sh ./
 COPY static ./static
 
 RUN chmod +x transcribe_missing.sh process_new_srts.sh

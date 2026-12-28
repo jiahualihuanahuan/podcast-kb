@@ -3,7 +3,7 @@
 Data loaders for the podcast-kb FastAPI UI.
 
 Reads:
-  1. Interest tag metadata from digest_config.yaml / config.yaml (if present).
+  1. Interest tag metadata from digest_config.yaml (single source of truth).
   2. Daily digests from DIGEST_PATH, SQLite (daily_digests + digest_items),
      or DIGEST_DIR / DIGEST_OUTPUT_DIR (JSON or Markdown files).
   3. UMAP/HDBSCAN topic cluster maps from CLUSTERS_JSON_PATH, CLUSTERS_DIR
@@ -53,15 +53,14 @@ def resolve_output_dir(output_dir: Optional[str | Path] = None) -> Path:
 
 
 def load_interest_tags(config_path: Optional[str | Path] = None) -> Dict[str, Dict[str, str]]:
-    """Load interest tag labels from digest_config.yaml or config.yaml."""
+    """Load interest tag labels from digest_config.yaml (the single source of truth)."""
     candidates: List[Path] = []
     if config_path:
         candidates.append(Path(config_path))
-    for env_key in ("DIGEST_CONFIG_PATH", "PODCAST_KB_CONFIG"):
-        val = os.getenv(env_key)
-        if val and val.strip():
-            candidates.append(Path(val.strip()))
-    candidates.extend([REPO_ROOT / "digest_config.yaml", REPO_ROOT / "config.yaml"])
+    env_val = os.getenv("DIGEST_CONFIG_PATH")
+    if env_val and env_val.strip():
+        candidates.append(Path(env_val.strip()))
+    candidates.append(REPO_ROOT / "digest_config.yaml")
 
     tags: Dict[str, Dict[str, str]] = {}
     try:

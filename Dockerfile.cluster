@@ -16,7 +16,7 @@ WORKDIR /app
 COPY requirements-cluster.txt ./
 RUN pip install --no-cache-dir -r requirements-cluster.txt
 
-COPY config.yaml config_loader.py db.py llm_client.py umap_hdbscan.py weekly_rollup.py cluster_entrypoint.sh ./
+COPY config.yaml digest_config.yaml config_loader.py db.py llm_client.py umap_hdbscan.py weekly_rollup.py cluster_entrypoint.sh ./
 RUN chmod +x cluster_entrypoint.sh
 
 ENTRYPOINT ["/app/cluster_entrypoint.sh"]
