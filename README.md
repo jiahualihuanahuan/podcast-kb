@@ -280,3 +280,78 @@ pytest -v tests/test_digest.py   # 简报单元测试
 3. 对匹配的节目调用 Qwen 生成约 300 字中文简报，正文包含来源文件名，末尾附一行 `为什么重要：...`。
 4. 结果写入 `daily_digests`（兼容原有 `brief_zh` 字段，并补充 `content_zh`、`matched_tags`、`source_files`、`why_it_matters`、`status`），条目写入 `digest_items`，已评估节目记录在 `digest_processed_items` 与 `digest_processed_episodes`，保证不重复处理。可选输出 Markdown 到 `kb_output/digests/`。
 5. 没有新节目或没有匹配节目时正常结束，不写入空简报。
+
+---
+
+## 8. 独立 FastAPI UI 与 SQLite 反馈加权服务 (`podcast-kb-ui`)
+
+`podcast-kb-ui` 是面向日常阅读与主题反馈的独立 FastAPI 服务（Northyard 编辑风格，支持亮/暗色切换、零外网 CDN 依赖），可直接读取每日简报（SQLite / JSON / Markdown）与 UMAP+HDBSCAN 主题聚类图（JSON / SQLite），并通过反馈 API 将「有用 / 无用」信号写入共享 SQLite 以加权未来主题选择。
+
+### 8.1 访问地址与端口
+
+- **默认地址**：`http://localhost:8087`（端口 `8087` 已登记于 `/workspace/homelab-research/ports.md`）
+- **Docker Compose 一键启动**：
+  ```bash
+  docker compose up -d
+  ```
+- **本地开发启动**：
+  ```bash
+  uvicorn ui.app:app --host 0.0.0.0 --port 8087
+  ```
+
+### 8.2 关键环境变量
+
+| 变量名 | 默认值 | 说明 |
+|---|---|---|
+| `UI_BIND_HOST` | `0.0.0.0` | 宿主机监听地址（按需在 `.env` 中配置） |
+| `UI_PORT` | `8087` | UI 服务端口 |
+| `DATA_DIR` / `PODCAST_OUTPUT_DIR` | `./kb_output` | 共享数据目录 |
+| `FEEDBACK_DB_PATH` / `PODCAST_DB` | `<DATA_DIR>/podcast_kb.sqlite` | 共享 SQLite 数据库路径（WAL 模式） |
+| `DIGEST_DIR` / `DIGEST_PATH` | `<DATA_DIR>/digests` | 每日简报目录或单个简报文件（支持 JSON 与 Markdown） |
+| `CLUSTERS_DIR` / `CLUSTERS_JSON_PATH` | `<DATA_DIR>/clusters` | UMAP/HDBSCAN 主题聚类 JSON 目录或文件路径 |
+| `FEEDBACK_HALF_LIFE_DAYS` | `0` | 可选时间衰减半衰期（天，`0` 表示不衰减） |
+| `FEEDBACK_PRIOR_STRENGTH` | `0` | 可选贝叶斯平滑先验强度（`0` 表示使用基础线性步长） |
+
+### 8.3 反馈 API 用法
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/` | Northyard 风格前端页面（今日简报 + 交互式主题聚类图 + 权重面板） |
+| `GET` | `/health` | 服务与数据库健康检查 |
+| `GET` | `/api/digest/today` | 获取今日（或 `?date=YYYY-MM-DD` / 最近一期）简报、投票计数与主题权重 |
+| `GET` | `/api/clusters` | 获取 UMAP/HDBSCAN 2D 主题聚类图、簇摘要与聚类权重 |
+| `POST` | `/api/feedback` | 写入 `useful` / `not_useful` 反馈信号并返回更新后的计数与权重 |
+| `GET` | `/api/feedback` | 查询近期反馈记录（支持 `target_type`、`topic_id`、`vote`、`limit` 过滤） |
+| `GET` | `/api/weights` | 获取基于 SQLite 反馈信号计算的未来主题选择权重 |
+
+```bash
+# 1) 对今日简报条目提交「有用」反馈
+curl -X POST http://localhost:8087/api/feedback \
+  -H "Content-Type: application/json" \
+  -d '{"target_type":"digest_item","target_id":"1","topic_ids":["reits","etfs"],"vote":"useful","title":"REITs 现金流拆解"}'
+
+# 2) 对主题聚类提交「无用」反馈
+curl -X POST http://localhost:8087/api/feedback \
+  -H "Content-Type: application/json" \
+  -d '{"target_type":"cluster","target_id":"2","topic_ids":["cluster:2"],"vote":"not_useful","title":"短线噪音"}'
+
+# 3) 查询当前主题选择权重
+curl http://localhost:8087/api/weights
+
+# 4) 查询近期反馈记录
+curl "http://localhost:8087/api/feedback?vote=useful&limit=20"
+```
+
+### 8.4 反馈信号如何加权未来主题选择
+
+- 对已存在于主管道 `digest_items` 表的条目投票会直接写入 `feedback` 表；对文件简报条目、聚类或主题的投票写入增量表 `ui_feedback`，并同步刷新 `topic_weights` 缓存表。
+- 权重计算公式（可在 `config.yaml` 或环境变量中调整）：
+  - `raw = base_weight + useful_step * U - not_useful_step * N`（默认 `1.0 + 0.15 * U - 0.20 * N`）
+  - 开启 `FEEDBACK_HALF_LIFE_DAYS > 0` 时按指数半衰期衰减旧信号；开启 `FEEDBACK_PRIOR_STRENGTH > 0` 时按贝叶斯先验收缩向基准 `1.0`。
+  - 最终结果截断到 `[min_weight, max_weight]`（默认 `[0.4, 2.0]`）。
+- 简报或聚类管道可直接导入 Python 辅助函数读取实时权重：
+  ```python
+  from ui.feedback_store import topic_weight_map
+
+  weights = topic_weight_map("./kb_output/podcast_kb.sqlite")
+  ```

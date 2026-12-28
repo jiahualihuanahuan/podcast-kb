@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-lang="zh" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Podcast KB · 每日学习简报与主题聚类</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <span class="eyebrow">PODCAST KNOWLEDGE BASE</span>
+        <h1 class="display brand-title">播客知识库</h1>
+      </div>
+      <nav class="header-nav" aria-label="Primary">
+        <a href="#digest" class="nav-link">今日简报</a>
+        <a href="#clusters" class="nav-link">主题聚类</a>
+        <a href="#weights" class="nav-link">反馈权重</a>
+        <button id="theme-toggle" class="btn-ghost tap" type="button" aria-label="切换明暗主题">
+          <span id="theme-label">深色</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Hero / Status Strip -->
+    <section class="status-strip">
+      <div class="status-cell">
+        <span class="eyebrow">DIGEST DATE</span>
+        <strong id="stat-date" class="stat-val">—</strong>
+      </div>
+      <div class="status-cell">
+        <span class="eyebrow">TODAY ITEMS</span>
+        <strong id="stat-items" class="stat-val">0</strong>
+      </div>
+      <div class="status-cell">
+        <span class="eyebrow">TOPIC CLUSTERS</span>
+        <strong id="stat-clusters" class="stat-val">0</strong>
+      </div>
+      <div class="status-cell">
+        <span class="eyebrow">FEEDBACK SIGNALS</span>
+        <strong id="stat-signals" class="stat-val">0</strong>
+      </div>
+    </section>
+
+    <!-- Section 1: Daily Digest -->
+    <section id="digest" class="editorial-section">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">01 · DAILY LEARNING BRIEF</span>
+          <h2 class="display section-title">今日简报</h2>
+        </div>
+        <div class="section-controls">
+          <label class="date-picker-wrap">
+            <span class="eyebrow">日期</span>
+            <input id="digest-date-input" class="field-inline" type="date" />
+          </label>
+          <button id="refresh-digest-btn" class="btn-outline tap" type="button">刷新</button>
+        </div>
+      </div>
+
+      <div id="digest-meta" class="meta-bar"></div>
+
+      <article id="digest-brief-box" class="brief-panel hidden">
+        <div class="eyebrow brief-eyebrow">核心摘要</div>
+        <div id="digest-brief-text" class="brief-body"></div>
+      </article>
+
+      <div id="digest-items" class="digest-grid"></div>
+      <div id="digest-empty" class="empty-state hidden">
+        <p class="display empty-title">暂无今日简报</p>
+        <p class="empty-desc">等待每日定时任务产出简报，或通过上方日期选择器查看历史简报。</p>
+      </div>
+    </section>
+
+    <!-- Section 2: UMAP / HDBSCAN Topic Cluster Map -->
+    <section id="clusters" class="editorial-section">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">02 · UMAP / HDBSCAN TOPIC MAP</span>
+          <h2 class="display section-title">主题聚类地图</h2>
+        </div>
+        <div class="section-controls">
+          <button id="zoom-in-btn" class="btn-outline tap" type="button" title="放大">＋</button>
+          <button id="zoom-out-btn" class="btn-outline tap" type="button" title="缩小">－</button>
+          <button id="zoom-reset-btn" class="btn-outline tap" type="button">重置视图</button>
+        </div>
+      </div>
+
+      <div id="cluster-meta" class="meta-bar"></div>
+
+      <div id="cluster-workspace" class="cluster-workspace hidden">
+        <div class="map-frame">
+          <svg id="cluster-svg" class="cluster-svg" viewBox="0 0 800 480" role="img" aria-label="UMAP HDBSCAN 主题聚类散点图"></svg>
+          <div id="map-tooltip" class="map-tooltip hidden" role="tooltip"></div>
+          <div class="map-hint">滚轮缩放 · 拖拽平移 · 悬停查看片段 · 点击图例或卡片筛选聚类</div>
+        </div>
+
+        <div id="cluster-legend" class="legend-strip"></div>
+
+        <div id="cluster-cards" class="cluster-cards-grid"></div>
+      </div>
+
+      <div id="cluster-empty" class="empty-state hidden">
+        <p class="display empty-title">尚未生成主题聚类图</p>
+        <p class="empty-desc">运行 UMAP / HDBSCAN 聚类任务产出 JSON 或写入 SQLite 后，此处将自动展示交互式主题地图。</p>
+      </div>
+    </section>
+
+    <!-- Section 3: Topic Selection Weights & Recent Feedback -->
+    <section id="weights" class="editorial-section">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">03 · FEEDBACK WEIGHTING</span>
+          <h2 class="display section-title">主题加权与反馈记录</h2>
+        </div>
+        <div id="weight-formula" class="formula-note"></div>
+      </div>
+
+      <div class="weights-layout">
+        <div class="weights-panel">
+          <div class="panel-subhead">
+            <span class="eyebrow">TOPIC SELECTION WEIGHTS</span>
+            <span class="muted-small">基准 1.00× · 有用提升 / 无用下调</span>
+          </div>
+          <div id="weights-list" class="weights-list"></div>
+        </div>
+
+        <div class="signals-panel">
+          <div class="panel-subhead">
+            <span class="eyebrow">RECENT SIGNALS</span>
+            <span class="muted-small">写入 SQLite 持久化</span>
+          </div>
+          <div id="signals-list" class="signals-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="eyebrow">PODCAST-KB · NORTHYARD EDITORIAL UI</span>
+      <span class="muted-small">SQLite Feedback Loop · Offline Ready</span>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
