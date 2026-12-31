@@ -12,6 +12,12 @@ paths:
 
 whisper:
   url: "http://127.0.0.1:9000/asr"
+  # Optional command run after transcription to unload the Whisper model and free
+  # GPU/VRAM before summarization. Override with WHISPER_UNLOAD_CMD.
+  # Examples:
+  #   docker stop whisper-asr
+  #   curl -fsS -X POST http://127.0.0.1:9000/unload
+  unload_cmd: ""
   media_exts:
     - ".mp4"
     - ".mkv"
