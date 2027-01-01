@@ -11,6 +11,7 @@ Pass --also-sibling to also write a .txt next to each .srt (when the directory i
 """
 
 import argparse
+import os
 import re
 from pathlib import Path
 
@@ -34,7 +35,5 @@ def clean_srt(content: str) -> str:
 
 def sanitize_filename(name: str, max_len: int = 180) -> str:
     """Make a filename safe for most filesystems while keeping readability."""
-    # Replace characters that are problematic or uncommon in filenames
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)
-    # Collapse runs of whitespace and underscores
     name = re.sub(r"[\s_]+
