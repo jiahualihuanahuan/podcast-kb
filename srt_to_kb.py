@@ -5,9 +5,6 @@ in kb_output/transcripts/.
 
 Usage:
     python3 srt_to_kb.py /path/to/videos [--output kb_output] [--also-sibling]
-
-By default writes only to kb_output/transcripts/<stem>.txt.
-Pass --also-sibling to also write a .txt next to each .srt (when the directory is writable).
 """
 
 import argparse
@@ -17,7 +14,6 @@ from pathlib import Path
 
 
 def clean_srt(content: str) -> str:
-    """Strip SRT sequence numbers and timestamp lines into clean plain text."""
     lines = content.splitlines()
     cleaned = []
     for line in lines:
@@ -34,6 +30,5 @@ def clean_srt(content: str) -> str:
 
 
 def sanitize_filename(name: str, max_len: int = 180) -> str:
-    """Make a filename safe for most filesystems while keeping readability."""
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)
     name = re.sub(r"[\s_]+
